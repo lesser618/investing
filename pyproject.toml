@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "perennial-institution"
+version = "1.0.0"
+description = "The Perennial Institution: Dogma-governed investment frameworks, niche cultivation engines, and mutualistic human-agent bots."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+authors = [
+    { name = "The Perennial Institution — Symbiotic Foundry" }
+]
+dependencies = []
+
+[project.scripts]
+perennial = "perennial.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
