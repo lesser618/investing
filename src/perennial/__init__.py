@@ -6,6 +6,23 @@ with organizational sustainability and mutualistic human-agent elevation as
 foundational invariants.
 """
 
+from perennial.bots import (
+    CounterCyclicalStabilizerBot,
+    DogmaCompliantBot,
+    DogmaViolationError,
+    EcosystemCultivatorBot,
+    SignalCartographerBot,
+    SustainabilitySentinelBot,
+    default_institutional_bots,
+)
+from perennial.collaboration import DyadicEngine
+from perennial.dogma import DogmaConstitution
+from perennial.frameworks import (
+    IndustryCultivationEngine,
+    NicheDiscoveryEngine,
+    SustainabilityEngine,
+)
+from perennial.ledger import EpistemicLedger
 from perennial.models import (
     BlindPrior,
     BotManifest,
@@ -36,17 +53,30 @@ __all__ = [
     "BotRole",
     "CanonId",
     "CanonViolation",
+    "CounterCyclicalStabilizerBot",
     "DogmaAuditReport",
+    "DogmaCompliantBot",
+    "DogmaConstitution",
+    "DogmaViolationError",
     "DyadicDeliberation",
+    "DyadicEngine",
+    "EcosystemCultivatorBot",
     "EcosystemNode",
+    "EpistemicLedger",
     "GuildCell",
+    "IndustryCultivationEngine",
     "IndustryResilienceReport",
     "LifecycleStage",
     "NicheCandidate",
+    "NicheDiscoveryEngine",
     "NicheScorecard",
     "OrgHealthTelemetry",
+    "SignalCartographerBot",
     "StabilizationQuote",
     "SupplyChainEdge",
     "SurplusAllocation",
+    "SustainabilityEngine",
+    "SustainabilitySentinelBot",
     "VerdictStatus",
+    "default_institutional_bots",
 ]
