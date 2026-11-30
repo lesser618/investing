@@ -386,3 +386,146 @@ class SurplusAllocation:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+class SignalSourceKind(StrEnum):
+    """Public-domain sensory channels used by Frontier Cartography."""
+
+    USASPENDING_PROCUREMENT = "usaspending_procurement"
+    OPENFDA_DEVICE_BOTTLENECK = "openfda_device_bottleneck"
+    GITHUB_INFRA_STARVATION = "github_infra_starvation"
+    SEED_CATALOG = "seed_catalog"
+
+
+@dataclass(frozen=True, slots=True)
+class RawSignalObservation:
+    """Normalized anomaly observation ingested from a live public API or snapshot."""
+
+    observation_id: str
+    source_kind: SignalSourceKind
+    title: str
+    sector: str
+    source_url: str
+    observed_at_utc: str
+    demand_dollars_musd: float
+    pain_severity: float
+    crowding_estimate: float
+    unlockability_estimate: float
+    bottleneck_evidence: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class IngestionBatchReport:
+    """Summary of a live or snapshot signal-ingestion and niche-synthesis run."""
+
+    batch_id: str
+    mode: str  # "live" | "offline_snapshot"
+    observations_collected: int
+    candidates_synthesized: tuple[NicheCandidate, ...]
+    ranked_scorecards: tuple[NicheScorecard, ...]
+    source_counts: dict[str, int]
+    errors: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class SealPhase(StrEnum):
+    """Anti-anchoring state machine phases for sealed human-agent priors."""
+
+    AWAITING_COUNTERPARTY = "awaiting_counterparty"
+    READY_TO_REVEAL = "ready_to_reveal"
+    DELIBERATED = "deliberated"
+
+
+@dataclass(frozen=True, slots=True)
+class SealedPriorStatus:
+    """Redacted-safe view of a proposal's commit-and-reveal deliberation state."""
+
+    proposal_id: str
+    niche_id: str
+    phase: SealPhase
+    human_committed: bool
+    agent_committed: bool
+    human_commitment_hash: str | None
+    agent_commitment_hash: str | None
+    revealed_human_prior: BlindPrior | None
+    revealed_agent_prior: BlindPrior | None
+    deliberation: DyadicDeliberation | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class PortfolioPosition:
+    """Active persistent niche cultivation position governed by stage caps."""
+
+    niche_id: str
+    name: str
+    stage: LifecycleStage
+    allocated_pct_nav: float
+    allocated_usd: float
+    nacs_score: float
+    dual_key_proposal_id: str
+    updated_at_utc: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class ShockRegime(StrEnum):
+    """Adversarial macroeconomic, microstructure, and organizational stress regimes."""
+
+    REGENERATIVE_BASELINE = "regenerative_baseline"
+    SUPPLY_CHAIN_CHOKES = "supply_chain_chokes"
+    LIQUIDITY_WINTER = "liquidity_winter"
+    PREDATORY_HFT_SPOOFING = "predatory_hft_spoofing"
+    SYCOPHANCY_AND_DRIFT_CREEP = "sycophancy_and_drift_creep"
+
+
+class StrategyArchetype(StrEnum):
+    """Comparative institutional archetypes evaluated in the Monte Carlo gauntlet."""
+
+    PERENNIAL_SYMBIOTIC = "perennial_symbiotic"
+    BLITZSCALE_EXTRACTIVE_VC = "blitzscale_extractive_vc"
+    UNCAPPED_FULL_KELLY_BOT = "uncapped_full_kelly_bot"
+
+
+@dataclass(frozen=True, slots=True)
+class RegimeSimulationSummary:
+    """Aggregated Monte Carlo trajectory metrics for one regime and strategy."""
+
+    regime: ShockRegime
+    archetype: StrategyArchetype
+    num_paths: int
+    horizon_months: int
+    survival_rate: float
+    median_terminal_nav_multiple: float
+    p10_terminal_nav_multiple: float
+    mean_max_drawdown_pct: float
+    min_runway_months_observed: float
+    counterparty_ecosystem_health: float
+    circuit_breaker_activations: int
+    dogma_invariants_preserved: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class GauntletReport:
+    """Complete multi-regime adversarial stress-test report."""
+
+    seed: int
+    num_paths: int
+    horizon_months: int
+    summaries: tuple[RegimeSimulationSummary, ...]
+    perennial_outperformance_notes: tuple[str, ...]
+    all_perennial_invariants_held: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
