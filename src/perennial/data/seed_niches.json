@@ -1,0 +1,422 @@
+{
+  "institution": "The Perennial Institution",
+  "as_of": "2026-11-29",
+  "niches": [
+    {
+      "niche_id": "substation_solid_state_transformers",
+      "name": "Modular Medium-Voltage Solid-State Transformer & Protection Cores",
+      "sector": "Grid Modernization & Power Electronics",
+      "summary": "15kV-class silicon-carbide solid-state transformer modules with bidirectional fault isolation for municipal microgrids, industrial heat-pump retrofits, and short-line rail traction substations stranded by 36-month legacy grain-oriented steel transformer lead times.",
+      "current_tam_musd": 64.0,
+      "ten_year_upside_multiple": 28.0,
+      "unmet_pain_intensity": 0.89,
+      "incumbent_crowding_index": 0.14,
+      "coordination_unlockability": 0.86,
+      "estimated_extraction_ratio": 0.14,
+      "positive_externality_score": 0.88,
+      "counterparty_fragility_index": 0.31,
+      "signal_sources": [
+        "FERC regional interconnection queue withdrawal filings citing substation transformer delays (2024-2026)",
+        "American Public Power Association municipal distribution procurement addenda",
+        "IEEE P3105 solid-state transformer working group bushing & protection telemetry minutes"
+      ],
+      "key_bottlenecks": [
+        "Sole-source 15kV silicon-carbide module dielectric packaging foundry with 32-week batch queue",
+        "26-week NRTL basic-impulse-level (BIL) certification test bay backlog",
+        "Absence of standardized mechanical bushing footprint across municipal utilities"
+      ]
+    },
+    {
+      "niche_id": "municipal_pfas_electrochemical_mineralization",
+      "name": "Modular On-Site PFAS Electrochemical & Supercritical Mineralization Skids",
+      "sector": "Water Infrastructure & Environmental Remediation",
+      "summary": "Containerized boron-doped diamond electrochemical oxidation and subcritical mineralization skids destroying concentrated PFAS foam fractionate onsite at municipal water districts and landfill leachate plants, eliminating hazardous haul-and-incinerate secondary liability.",
+      "current_tam_musd": 142.0,
+      "ten_year_upside_multiple": 22.0,
+      "unmet_pain_intensity": 0.92,
+      "incumbent_crowding_index": 0.19,
+      "coordination_unlockability": 0.88,
+      "estimated_extraction_ratio": 0.12,
+      "positive_externality_score": 0.93,
+      "counterparty_fragility_index": 0.19,
+      "signal_sources": [
+        "EPA Safe Drinking Water Act 4 ppt PFOA/PFOS MCL compliance capital improvement dockets",
+        "State landfill leachate pre-treatment permit rejection registries across 19 states",
+        "Water Research Foundation mass-balance fluoride mineralization validation trials"
+      ],
+      "key_bottlenecks": [
+        "Standardized closed-loop fluoride mass-balance verification telemetry accepted by state regulators",
+        "Multi-vendor interchangeable boron-doped diamond electrode cassette geometry",
+        "Municipal performance-escrow working-capital bridge during 90-day acceptance testing"
+      ]
+    },
+    {
+      "niche_id": "cryogenic_biobank_vapor_chain_metrology",
+      "name": "Zero-Boiloff Cryogenic Biorepository Custody & NIST-Traceable Vapor Telemetry",
+      "sector": "Clinical Biomanufacturing & Cold-Chain Infrastructure",
+      "summary": "Dry-vapor cryogenic transport dewars, automated sample-elevator indexing, and cryptographic NIST-traceable thermal excursion loggers for autologous cell-therapy trials, regional cord-blood banks, and agricultural germplasm repositories.",
+      "current_tam_musd": 38.5,
+      "ten_year_upside_multiple": 19.5,
+      "unmet_pain_intensity": 0.84,
+      "incumbent_crowding_index": 0.11,
+      "coordination_unlockability": 0.83,
+      "estimated_extraction_ratio": 0.15,
+      "positive_externality_score": 0.81,
+      "counterparty_fragility_index": 0.24,
+      "signal_sources": [
+        "FDA CBER IND clinical hold letters referencing cryo-chain transient warming deviations",
+        "USDA National Plant Germplasm System cryogenic backup backlog reports",
+        "Specialty clinical courier insurance underwriting exclusion riders for manual LN2 dry shippers"
+      ],
+      "key_bottlenecks": [
+        "Lack of universal open-schema cryptographic chain-of-custody thermal audit log across couriers and hospitals",
+        "Fragmented regional recalibration labs for sub-minus-150C platinum resistance probes",
+        "High upfront dewar capex straining Phase I/II academic medical center GMP cores"
+      ]
+    },
+    {
+      "niche_id": "autonomous_shortline_rail_ultrasonic_ndt",
+      "name": "Cooperative Hi-Rail Phased-Array Ultrasonic Track & Bridge Fatigue Metrology",
+      "sector": "Freight Logistics & Civil Infrastructure Assurance",
+      "summary": "Bolt-on hi-rail phased-array ultrasonic and optical rail-profile inspection pods pooled across Class III short-line railroads to detect internal railhead transverse fissures before derailments or punitive 10-mph slow orders occur.",
+      "current_tam_musd": 52.0,
+      "ten_year_upside_multiple": 15.5,
+      "unmet_pain_intensity": 0.82,
+      "incumbent_crowding_index": 0.09,
+      "coordination_unlockability": 0.89,
+      "estimated_extraction_ratio": 0.11,
+      "positive_externality_score": 0.85,
+      "counterparty_fragility_index": 0.27,
+      "signal_sources": [
+        "FRA Consolidated Rail Infrastructure and Safety Improvements (CRISI) rural short-line grant filings",
+        "Short-line railroad casualty & derailment deductible escalation schedules (2023-2026)",
+        "AREMA Committee 2 track measurement defect waveform standardization drafts"
+      ],
+      "key_bottlenecks": [
+        "Seasonal scheduling coordination across 600 fragmented Class III operators to keep sensor pod utilization above 70%",
+        "Open FRA-compliant ultrasonic B-scan defect waveform format recognized by rail insurers",
+        "Shortage of ASNT Level III ultrasonic analysts to adjudicate ambiguous weld reflections"
+      ]
+    },
+    {
+      "niche_id": "agricultural_mycorrhizal_bioreactor_commons",
+      "name": "Verified Sterile Solid-State Mycorrhizal & Endophyte Seed-Coating Networks",
+      "sector": "Regenerative Agro-Input & Soil Phosphorus Efficiency",
+      "summary": "Modular sterile solid-state bioreactors and independent qPCR spore-viability certification rails enabling regional seed-treating cooperatives to coat dryland grain seeds with high-viability arbuscular mycorrhizal fungi, cutting synthetic phosphate fertilizer demand by 30-35%.",
+      "current_tam_musd": 29.0,
+      "ten_year_upside_multiple": 34.0,
+      "unmet_pain_intensity": 0.79,
+      "incumbent_crowding_index": 0.16,
+      "coordination_unlockability": 0.81,
+      "estimated_extraction_ratio": 0.13,
+      "positive_externality_score": 0.90,
+      "counterparty_fragility_index": 0.33,
+      "signal_sources": [
+        "Land-grant university agronomy extension audits exposing 70% dead-spore rates in unverified commercial biologicals",
+        "USDA NRCS Conservation Practice Standard 590 nutrient-runoff watershed compliance filings",
+        "Regional grain cooperative monoammonium phosphate input working-capital financing disclosures"
+      ],
+      "key_bottlenecks": [
+        "Historical market-for-lemons distrust caused by absence of independent batch-level qPCR viable-propagule certification",
+        "Shear-stress desiccation mortality during high-throughput rotary seed-treater application",
+        "120-day seasonal harvest payment lag versus spring inoculant fermentation cash burn"
+      ]
+    },
+    {
+      "niche_id": "legacy_scada_deterministic_airgap_gateways",
+      "name": "Hardware-Enforced Optical Data Diodes & Deterministic OT Protocol Gateways",
+      "sector": "Critical Infrastructure OT Cybersecurity",
+      "summary": "Zero-software-bypass unidirectional optical-diode telemetry bridges and deterministic Modbus/DNP3 protocol sanitizers tailored for 3,200 rural electric cooperatives and small municipal water plants unable to staff 24/7 SOC teams or patch 20-year-old PLCs.",
+      "current_tam_musd": 87.5,
+      "ten_year_upside_multiple": 18.0,
+      "unmet_pain_intensity": 0.87,
+      "incumbent_crowding_index": 0.21,
+      "coordination_unlockability": 0.84,
+      "estimated_extraction_ratio": 0.16,
+      "positive_externality_score": 0.86,
+      "counterparty_fragility_index": 0.22,
+      "signal_sources": [
+        "CISA & EPA joint advisories on exposed municipal water HMI/PLC endpoints",
+        "National Rural Electric Cooperative Association cyber-insurance underwriting prerequisite checklists",
+        "DOE CESER rural utility OT architecture modernization technical assistance logs"
+      ],
+      "key_bottlenecks": [
+        "Drop-in DIN-rail register mapping templates for legacy serial RTUs without halting live plant loops",
+        "Mutual-aid municipal cyber-underwriting pool rewarding verifiable physical unidirectionality",
+        "Multi-vendor domestic optical transceiver assembly qualification"
+      ]
+    },
+    {
+      "niche_id": "out_of_network_er_billing_rollup_arbitrage",
+      "name": "Captive Out-of-Network Emergency Coding & Surprise-Billing Arbitrage Roll-Up",
+      "sector": "Healthcare Revenue-Cycle Arbitrage",
+      "summary": "Leveraged acquisition roll-up of rural hospital emergency staffing contracts paired with automated upcoding and No Surprises Act Independent Dispute Resolution (IDR) arbitration flooding to extract maximum out-of-network fee spreads from payers and self-insured employers.",
+      "current_tam_musd": 195.0,
+      "ten_year_upside_multiple": 14.0,
+      "unmet_pain_intensity": 0.15,
+      "incumbent_crowding_index": 0.44,
+      "coordination_unlockability": 0.12,
+      "estimated_extraction_ratio": 0.68,
+      "positive_externality_score": -0.72,
+      "counterparty_fragility_index": 0.76,
+      "signal_sources": [
+        "CMS Independent Dispute Resolution quarterly arbitration volume & fee-escalation disclosures",
+        "State attorney general medical-debt collection enforcement dockets"
+      ],
+      "key_bottlenecks": [
+        "Pure rent-seeking extraction (0.68 > 0.30 Canon III ceiling) with severe negative social externalities (-0.72)",
+        "Existential statutory fee-cap and CMS arbitration rule-change wipeout risk"
+      ]
+    },
+    {
+      "niche_id": "synthetic_seo_ad_click_arbitrage_farms",
+      "name": "Automated GenAI Content-Mill & Programmatic Ad-Exchange Traffic Arbitrage",
+      "sector": "Programmatic AdTech & Synthetic Media",
+      "summary": "High-churn networks of synthetic long-tail search domains buying cheap social click-bait traffic and monetizing programmatic display ad auctions via automated keyword spinning—an overcrowded, zero-moat red ocean with negative information-commons externalities.",
+      "current_tam_musd": 215.0,
+      "ten_year_upside_multiple": 6.5,
+      "unmet_pain_intensity": 0.12,
+      "incumbent_crowding_index": 0.93,
+      "coordination_unlockability": 0.08,
+      "estimated_extraction_ratio": 0.36,
+      "positive_externality_score": -0.24,
+      "counterparty_fragility_index": 0.89,
+      "signal_sources": [
+        "Programmatic DSP made-for-advertising (MFA) domain blocklist telemetry",
+        "Search engine core spam-policy demonetization wave post-mortems"
+      ],
+      "key_bottlenecks": [
+        "Extreme incumbent/copycat crowding (0.93 > 0.85 Canon II ceiling) with zero structural switching or coordination moat",
+        "Negative open-web information externality (-0.24) and single-quarter platform ban wipeout fragility (0.89)"
+      ]
+    }
+  ],
+  "sample_ecosystems": {
+    "substation_solid_state_transformers": {
+      "current_stage": "germination",
+      "nodes": [
+        {
+          "node_id": "sst_sic_pkg_foundry",
+          "name": "HV Silicon-Carbide Dielectric Module Foundry",
+          "role": "supplier",
+          "revenue_share": 0.46,
+          "working_capital_days": 88.0,
+          "has_open_standard": false,
+          "redundant_providers": 0
+        },
+        {
+          "node_id": "sst_nrtl_impulse_lab",
+          "name": "Medium-Voltage BIL Impulse Certification Bay",
+          "role": "verifier",
+          "revenue_share": 0.22,
+          "working_capital_days": 64.0,
+          "has_open_standard": false,
+          "redundant_providers": 0
+        },
+        {
+          "node_id": "sst_core_integrator_west",
+          "name": "Cascade Modular SST Skid Integrator",
+          "role": "operator",
+          "revenue_share": 0.16,
+          "working_capital_days": 54.0,
+          "has_open_standard": true,
+          "redundant_providers": 1
+        },
+        {
+          "node_id": "sst_core_integrator_midwest",
+          "name": "Heartland Traction & Microgrid SST Works",
+          "role": "operator",
+          "revenue_share": 0.10,
+          "working_capital_days": 58.0,
+          "has_open_standard": true,
+          "redundant_providers": 1
+        },
+        {
+          "node_id": "sst_muni_coop_buyers",
+          "name": "Public Power & Short-Line Rail Procurement Alliance",
+          "role": "buyer_coop",
+          "revenue_share": 0.06,
+          "working_capital_days": 42.0,
+          "has_open_standard": false,
+          "redundant_providers": 2
+        }
+      ],
+      "edges": [
+        {
+          "source_id": "sst_sic_pkg_foundry",
+          "target_id": "sst_core_integrator_west",
+          "criticality": 0.94
+        },
+        {
+          "source_id": "sst_sic_pkg_foundry",
+          "target_id": "sst_core_integrator_midwest",
+          "criticality": 0.91
+        },
+        {
+          "source_id": "sst_nrtl_impulse_lab",
+          "target_id": "sst_core_integrator_west",
+          "criticality": 0.87
+        },
+        {
+          "source_id": "sst_nrtl_impulse_lab",
+          "target_id": "sst_core_integrator_midwest",
+          "criticality": 0.85
+        },
+        {
+          "source_id": "sst_core_integrator_west",
+          "target_id": "sst_muni_coop_buyers",
+          "criticality": 0.62
+        },
+        {
+          "source_id": "sst_core_integrator_midwest",
+          "target_id": "sst_muni_coop_buyers",
+          "criticality": 0.58
+        }
+      ]
+    },
+    "municipal_pfas_electrochemical_mineralization": {
+      "current_stage": "canopy",
+      "nodes": [
+        {
+          "node_id": "pfas_bdd_anode_fab_alpha",
+          "name": "Great Lakes Boron-Doped Diamond Electrode Works",
+          "role": "supplier",
+          "revenue_share": 0.14,
+          "working_capital_days": 24.0,
+          "has_open_standard": true,
+          "redundant_providers": 3
+        },
+        {
+          "node_id": "pfas_bdd_anode_fab_beta",
+          "name": "Appalachian CVD Diamond Anode Foundry",
+          "role": "supplier",
+          "revenue_share": 0.14,
+          "working_capital_days": 26.0,
+          "has_open_standard": true,
+          "redundant_providers": 3
+        },
+        {
+          "node_id": "pfas_skid_operator_north",
+          "name": "Upper Midwest Leachate & Water Mineralization Co.",
+          "role": "operator",
+          "revenue_share": 0.13,
+          "working_capital_days": 22.0,
+          "has_open_standard": true,
+          "redundant_providers": 3
+        },
+        {
+          "node_id": "pfas_skid_operator_atlantic",
+          "name": "Chesapeake Modular PFAS Destruction Services",
+          "role": "operator",
+          "revenue_share": 0.13,
+          "working_capital_days": 23.0,
+          "has_open_standard": true,
+          "redundant_providers": 3
+        },
+        {
+          "node_id": "pfas_fluoride_verifier_east",
+          "name": "Open-MassBalance Ion-Chromatography Assay Lab",
+          "role": "verifier",
+          "revenue_share": 0.12,
+          "working_capital_days": 18.0,
+          "has_open_standard": true,
+          "redundant_providers": 3
+        },
+        {
+          "node_id": "pfas_fluoride_verifier_west",
+          "name": "Rocky Mountain Accredited Fluoride Verification Lab",
+          "role": "verifier",
+          "revenue_share": 0.12,
+          "working_capital_days": 19.0,
+          "has_open_standard": true,
+          "redundant_providers": 3
+        },
+        {
+          "node_id": "pfas_escrow_clearing_commons",
+          "name": "Municipal Remediation Performance-Escrow Clearinghouse",
+          "role": "clearing_commons",
+          "revenue_share": 0.11,
+          "working_capital_days": 14.0,
+          "has_open_standard": true,
+          "redundant_providers": 3
+        },
+        {
+          "node_id": "pfas_regional_water_buyer_coop",
+          "name": "Inter-Municipal Water & Airport Remediation Cooperative",
+          "role": "buyer_coop",
+          "revenue_share": 0.11,
+          "working_capital_days": 21.0,
+          "has_open_standard": false,
+          "redundant_providers": 4
+        }
+      ],
+      "edges": [
+        {
+          "source_id": "pfas_bdd_anode_fab_alpha",
+          "target_id": "pfas_skid_operator_north",
+          "criticality": 0.45
+        },
+        {
+          "source_id": "pfas_bdd_anode_fab_beta",
+          "target_id": "pfas_skid_operator_north",
+          "criticality": 0.45
+        },
+        {
+          "source_id": "pfas_bdd_anode_fab_alpha",
+          "target_id": "pfas_skid_operator_atlantic",
+          "criticality": 0.45
+        },
+        {
+          "source_id": "pfas_bdd_anode_fab_beta",
+          "target_id": "pfas_skid_operator_atlantic",
+          "criticality": 0.45
+        },
+        {
+          "source_id": "pfas_skid_operator_north",
+          "target_id": "pfas_fluoride_verifier_east",
+          "criticality": 0.42
+        },
+        {
+          "source_id": "pfas_skid_operator_north",
+          "target_id": "pfas_fluoride_verifier_west",
+          "criticality": 0.42
+        },
+        {
+          "source_id": "pfas_skid_operator_atlantic",
+          "target_id": "pfas_fluoride_verifier_east",
+          "criticality": 0.42
+        },
+        {
+          "source_id": "pfas_skid_operator_atlantic",
+          "target_id": "pfas_fluoride_verifier_west",
+          "criticality": 0.42
+        },
+        {
+          "source_id": "pfas_fluoride_verifier_east",
+          "target_id": "pfas_escrow_clearing_commons",
+          "criticality": 0.44
+        },
+        {
+          "source_id": "pfas_fluoride_verifier_west",
+          "target_id": "pfas_escrow_clearing_commons",
+          "criticality": 0.44
+        },
+        {
+          "source_id": "pfas_escrow_clearing_commons",
+          "target_id": "pfas_regional_water_buyer_coop",
+          "criticality": 0.46
+        },
+        {
+          "source_id": "pfas_skid_operator_north",
+          "target_id": "pfas_regional_water_buyer_coop",
+          "criticality": 0.40
+        },
+        {
+          "source_id": "pfas_skid_operator_atlantic",
+          "target_id": "pfas_regional_water_buyer_coop",
+          "criticality": 0.40
+        }
+      ]
+    }
+  }
+}

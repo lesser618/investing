@@ -4,6 +4,16 @@
 
 The Perennial Institution is an evergreen, zero-external-dependency Python 3.15 institutional operating system built for a singular structural mandate: **discovering overlooked, high-upside micro-markets and patiently cultivating them into polycentric, open-standard, resilient industries**—while enforcing **organizational sustainability** and **mutualistic human-agent elevation** as non-negotiable constitutional invariants.
 
+## Quickstart (5-Line Local-First)
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e .
+perennial ingest --offline
+perennial gauntlet --stress
+perennial serve
+```
+
 ---
 
 ## 1. Institutional Vision & Why Legacy Capital Models Fail Niche Industries
@@ -91,7 +101,11 @@ investing/
 │       ├── dogma/                         # DogmaConstitution gatekeeper & fractional Safe Kelly allocator
 │       ├── collaboration/                 # DyadicEngine blind-prior synthesis & bilateral elevation generator
 │       ├── frameworks/                    # NicheDiscoveryEngine, IndustryCultivationEngine & SustainabilityEngine
-│       ├── ledger/                        # Tamper-evident SHA-256 hash-chained SQLite EpistemicLedger & Brier scorer
+│       ├── ledger/                        # Tamper-evident SHA-256 hash-chained SQLite WAL EpistemicLedger & atomic JSON writes
+│       ├── simulation/                    # Multi-regime adversarial Monte Carlo gauntlet & risk-bound stress scorecard
+│       ├── data/                          # Bundled package-data fallback JSON catalogs (`seed_niches.json`, `offline_signal_snapshot.json`)
+│       ├── vault/                         # InstitutionalVault (SQLite WAL, cohort_artifacts) & redacted Cohort snapshot/verify
+│       ├── workbench/                     # Strict `127.0.0.1`-only zero-CDN HTTP workbench (`GET /api/health`, `GET /api/cohort/summary`)
 │       └── bots/
 │           ├── base.py                    # DogmaCompliantBot ABC & DogmaViolationError circuit breaker
 │           ├── signal_cartographer.py     # SignalCartographerBot (Frontier Cartography Guild)
@@ -127,10 +141,20 @@ $env:PYTHONPATH='src'; python -m perennial cultivate
 $env:PYTHONPATH='src'; python -m perennial status
 $env:PYTHONPATH='src'; python -m perennial status --runway-months 10 --surplus-usd 2500000
 
-# 7. Emit machine-readable JSON on any subcommand
+# 7. Run adversarial Monte Carlo gauntlet + risk-bound stress scenarios (Perennial v2.1)
+$env:PYTHONPATH='src'; python -m perennial gauntlet --stress --max-drawdown-bound 0.25 --json
+
+# 8. Export & verify deterministic redacted Cohort 001 JSON snapshot bundle (with offline replay)
+$env:PYTHONPATH='src'; python -m perennial snapshot --db .perennial_state/institution.sqlite3 --out .perennial_state/cohort_001_snapshot.json --json
+$env:PYTHONPATH='src'; python -m perennial snapshot --verify .perennial_state/cohort_001_snapshot.json --json
+
+# 9. Launch the loopback-only (127.0.0.1) zero-CDN Symbiotic Guild Workbench (includes Cohort 001 summary panel)
+$env:PYTHONPATH='src'; python -m perennial serve --db .perennial_state/institution.sqlite3 --host 127.0.0.1 --port 8765
+
+# 10. Emit machine-readable JSON on any subcommand
 $env:PYTHONPATH='src'; python -m perennial simulate-flywheel --json
 
-# 8. Execute the full zero-dependency unit test suite
+# 11. Execute the full zero-dependency unit test suite
 $env:PYTHONPATH='src'; python -m unittest discover -s tests -v
 ```
 
@@ -142,5 +166,8 @@ PYTHONPATH=src python3 -m perennial scan-niches
 PYTHONPATH=src python3 -m perennial audit-dogma --simulate-extractive-bot
 PYTHONPATH=src python3 -m perennial deliberate
 PYTHONPATH=src python3 -m perennial cultivate
+PYTHONPATH=src python3 -m perennial gauntlet --stress --max-drawdown-bound 0.25 --json
+PYTHONPATH=src python3 -m perennial snapshot --db .perennial_state/institution.sqlite3 --out .perennial_state/cohort_001_snapshot.json --json
+PYTHONPATH=src python3 -m perennial snapshot --verify .perennial_state/cohort_001_snapshot.json --json
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```

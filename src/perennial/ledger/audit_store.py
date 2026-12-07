@@ -11,8 +11,10 @@ from datetime import UTC, datetime
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import sqlite3
+import tempfile
 from typing import Any, Self
 
 from perennial.models import DyadicDeliberation
@@ -28,6 +30,48 @@ def _canonical_json(data: Any) -> str:
     return json.dumps(data, sort_keys=True, separators=(",", ":"))
 
 
+def configure_sqlite_connection(conn: sqlite3.Connection, db_str: str) -> None:
+    """Configure SQLite WAL journal mode, timeouts, and foreign-key enforcement."""
+    conn.execute("PRAGMA busy_timeout=5000;")
+    conn.execute("PRAGMA foreign_keys=ON;")
+    if db_str != ":memory:" and "mode=memory" not in db_str:
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+
+
+def atomic_write_json(
+    path: str | Path,
+    payload: Any,
+    *,
+    indent: int = 2,
+    sort_keys: bool = True,
+) -> Path:
+    """Atomically write ``payload`` as UTF-8 JSON using temp-file + fsync + os.replace."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    serialized = json.dumps(payload, indent=indent, sort_keys=sort_keys) + "\n"
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_path = Path(tmp_file.name)
+            tmp_file.write(serialized)
+            tmp_file.flush()
+            os.fsync(tmp_file.fileno())
+        os.replace(tmp_path, target)
+    except Exception:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+        raise
+    return target
+
+
 class EpistemicLedger:
     """Tamper-evident SQLite audit store and Brier calibration ledger."""
 
@@ -41,8 +85,16 @@ class EpistemicLedger:
 
         self._conn: sqlite3.Connection = sqlite3.connect(db_str)
         self._conn.row_factory = sqlite3.Row
+        configure_sqlite_connection(self._conn, db_str)
         self._closed: bool = False
         self._initialize_schema()
+
+    @property
+    def journal_mode(self) -> str:
+        """Return active SQLite journal mode (e.g. 'wal' or 'memory')."""
+        self._ensure_open()
+        row = self._conn.execute("PRAGMA journal_mode;").fetchone()
+        return str(row[0]).lower() if row is not None else "unknown"
 
     @property
     def connection(self) -> sqlite3.Connection:

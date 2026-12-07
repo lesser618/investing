@@ -13,6 +13,8 @@ import hashlib
 import json
 from typing import Any
 
+PERENNIAL_VERSION: str = "2.1.0"
+
 
 class LifecycleStage(StrEnum):
     """Four-stage monotonic cultivation path from niche signal to resilient industry."""
@@ -526,6 +528,51 @@ class GauntletReport:
     summaries: tuple[RegimeSimulationSummary, ...]
     perennial_outperformance_notes: tuple[str, ...]
     all_perennial_invariants_held: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class StressScenarioKind(StrEnum):
+    """Targeted tail-risk stress scenarios for bound verification."""
+
+    DRAWDOWN_SHOCK = "drawdown_shock"
+    VOLATILITY_SPIKE = "volatility_spike"
+    LIQUIDITY_SLIPPAGE_CRUNCH = "liquidity_slippage_crunch"
+
+
+@dataclass(frozen=True, slots=True)
+class StressScenarioVerdict:
+    """Risk-bound evaluation outcome for a single adversarial stress scenario."""
+
+    scenario: StressScenarioKind
+    description: str
+    verdict: str  # "PASS" | "FAIL"
+    passed: bool
+    survival_rate: float
+    observed_max_drawdown_pct: float
+    max_drawdown_bound: float
+    min_runway_months_observed: float
+    max_implied_extraction_ratio: float
+    mean_slippage_bps: float
+    dogma_invariants_preserved: bool
+    breach_reasons: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True, slots=True)
+class StressScorecard:
+    """Aggregated PASS/FAIL scorecard across drawdown, volatility, and liquidity stress."""
+
+    seed: int
+    num_paths: int
+    horizon_months: int
+    max_drawdown_bound: float
+    overall_verdict: str  # "PASS" | "FAIL"
+    all_passed: bool
+    scenarios: tuple[StressScenarioVerdict, ...]
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

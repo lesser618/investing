@@ -19,6 +19,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 import urllib.request
 
+from perennial.data import read_data_text, resolve_data_path
 from perennial.models import RawSignalObservation, SignalSourceKind
 
 FetcherCallable = Callable[[str, dict[str, str] | None], Any]
@@ -29,8 +30,7 @@ DEFAULT_SECTORS: tuple[str, ...] = (
     "industrial_grid_water",
 )
 
-_REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_SNAPSHOT_PATH = _REPO_ROOT / "data" / "offline_signal_snapshot.json"
+DEFAULT_SNAPSHOT_PATH = resolve_data_path("offline_signal_snapshot.json")
 
 
 def _clamp(value: float, lower: float, upper: float) -> float:
@@ -62,15 +62,8 @@ def _short_digest(*parts: str) -> str:
 
 
 def _resolve_snapshot_path(snapshot_path: str | Path | None) -> Path:
-    """Resolve explicit or default offline signal snapshot path."""
-    if snapshot_path is not None:
-        return Path(snapshot_path)
-    if DEFAULT_SNAPSHOT_PATH.exists():
-        return DEFAULT_SNAPSHOT_PATH
-    cwd_candidate = Path.cwd() / "data" / "offline_signal_snapshot.json"
-    if cwd_candidate.exists():
-        return cwd_candidate
-    return DEFAULT_SNAPSHOT_PATH
+    """Resolve explicit, repo/cwd, or bundled package-data offline signal snapshot path."""
+    return resolve_data_path("offline_signal_snapshot.json", snapshot_path)
 
 
 def _observation_from_mapping(raw: Mapping[str, Any]) -> RawSignalObservation:
@@ -102,8 +95,8 @@ def load_snapshot_observations(
     snapshot_path: str | Path | None = None,
 ) -> list[RawSignalObservation]:
     """Load deterministic ``RawSignalObservation`` items from ``offline_signal_snapshot.json``."""
-    resolved = _resolve_snapshot_path(snapshot_path)
-    payload = json.loads(resolved.read_text(encoding="utf-8"))
+    resolved, raw_text = read_data_text("offline_signal_snapshot.json", snapshot_path)
+    payload = json.loads(raw_text)
     if isinstance(payload, Mapping):
         raw_items = payload.get("observations", [])
     elif isinstance(payload, list):
