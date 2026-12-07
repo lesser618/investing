@@ -24,7 +24,11 @@ from perennial.collaboration.dyad import DyadicEngine
 from perennial.dogma.constitution import DogmaConstitution
 from perennial.frameworks.discovery import NicheDiscoveryEngine
 from perennial.frameworks.sustainability import SustainabilityEngine
-from perennial.ledger.audit_store import EpistemicLedger
+from perennial.ledger.audit_store import (
+    EpistemicLedger,
+    atomic_write_json,
+    configure_sqlite_connection,
+)
 from perennial.models import (
     STAGE_NAV_CAPS,
     BlindPrior,
@@ -136,9 +140,15 @@ class _ThreadSafeEpistemicLedger(EpistemicLedger):
 
         self._conn = sqlite3.connect(db_str, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
+        configure_sqlite_connection(self._conn, db_str)
         self._closed = False
         with self._lock:
             self._initialize_schema()
+
+    @property
+    def journal_mode(self) -> str:
+        with self._lock:
+            return super().journal_mode
 
     def close(self) -> None:
         with self._lock:
@@ -194,10 +204,14 @@ class _ThreadSafeEpistemicLedger(EpistemicLedger):
             return super().list_events(limit=limit)
 
 
+MAX_ACTIVE_DOSSIERS: int = 3
+
+
 class InstitutionalVault:
     """Persistent SQLite institutional state vault and anti-anchoring seal coordinator."""
 
     DEFAULT_DB_PATH: Path = Path(".perennial_state") / "institution.sqlite3"
+    MAX_ACTIVE_DOSSIERS: int = MAX_ACTIVE_DOSSIERS
 
     def __init__(self, db_path: str | Path = DEFAULT_DB_PATH) -> None:
         self.db_path: str | Path = db_path
@@ -234,6 +248,13 @@ class InstitutionalVault:
         """Return the shared SHA-256 hash-chained ``EpistemicLedger``."""
         self._ensure_open()
         return self._ledger
+
+    @property
+    def journal_mode(self) -> str:
+        """Return active SQLite journal mode for the vault connection."""
+        with self._lock:
+            self._ensure_open()
+            return self._ledger.journal_mode
 
     def save_telemetry(self, telemetry: OrgHealthTelemetry) -> str:
         """Persist an ``OrgHealthTelemetry`` snapshot and return its ledger entry hash."""
@@ -394,6 +415,21 @@ class InstitutionalVault:
             ).fetchone()
 
             if existing is None:
+                active_row = conn.execute(
+                    """
+                    SELECT COUNT(*) AS cnt
+                    FROM sealed_proposals
+                    WHERE phase != ?
+                    """,
+                    (SealPhase.DELIBERATED.value,),
+                ).fetchone()
+                active_count = int(active_row["cnt"]) if active_row is not None else 0
+                if active_count >= self.MAX_ACTIVE_DOSSIERS:
+                    raise ValueError(
+                        f"Active dossier WIP cap reached ({active_count}/{self.MAX_ACTIVE_DOSSIERS} "
+                        f"undeliberated proposals); reveal or resolve an existing proposal before opening {clean_proposal_id!r}."
+                    )
+
                 human_committed = 1 if prior.participant_type == "human" else 0
                 agent_committed = 1 if prior.participant_type == "agent" else 0
                 human_hash = commitment_hash if human_committed else None
@@ -552,50 +588,42 @@ class InstitutionalVault:
             if row is None:
                 raise ValueError(f"Unknown proposal_id: {clean_proposal_id!r}")
 
-            phase = SealPhase(str(row["phase"]))
-            human_committed = bool(int(row["human_committed"]))
-            agent_committed = bool(int(row["agent_committed"]))
-            human_hash = (
-                str(row["human_commitment_hash"])
-                if row["human_commitment_hash"] is not None
-                else None
-            )
-            agent_hash = (
-                str(row["agent_commitment_hash"])
-                if row["agent_commitment_hash"] is not None
-                else None
-            )
+            return self._status_from_row(row)
 
-            if phase != SealPhase.DELIBERATED:
-                return SealedPriorStatus(
-                    proposal_id=str(row["proposal_id"]),
-                    niche_id=str(row["niche_id"]),
-                    phase=phase,
-                    human_committed=human_committed,
-                    agent_committed=agent_committed,
-                    human_commitment_hash=human_hash,
-                    agent_commitment_hash=agent_hash,
-                    revealed_human_prior=None,
-                    revealed_agent_prior=None,
-                    deliberation=None,
-                )
+    def list_proposal_statuses(self) -> list[SealedPriorStatus]:
+        """Return all proposal statuses in deterministic order with strict redaction."""
+        with self._lock:
+            conn = self._conn()
+            rows = conn.execute(
+                """
+                SELECT proposal_id, niche_id, phase,
+                       human_committed, agent_committed,
+                       human_commitment_hash, agent_commitment_hash,
+                       human_prior_json, agent_prior_json, deliberation_json
+                FROM sealed_proposals
+                ORDER BY created_at_utc ASC, rowid ASC
+                """
+            ).fetchall()
+            return [self._status_from_row(row) for row in rows]
 
-            revealed_human = (
-                _blind_prior_from_dict(json.loads(str(row["human_prior_json"])))
-                if row["human_prior_json"] is not None
-                else None
-            )
-            revealed_agent = (
-                _blind_prior_from_dict(json.loads(str(row["agent_prior_json"])))
-                if row["agent_prior_json"] is not None
-                else None
-            )
-            deliberation = (
-                _deliberation_from_dict(json.loads(str(row["deliberation_json"])))
-                if row["deliberation_json"] is not None
-                else None
-            )
+    @staticmethod
+    def _status_from_row(row: sqlite3.Row) -> SealedPriorStatus:
+        """Build a redacted-safe ``SealedPriorStatus`` from a ``sealed_proposals`` row."""
+        phase = SealPhase(str(row["phase"]))
+        human_committed = bool(int(row["human_committed"]))
+        agent_committed = bool(int(row["agent_committed"]))
+        human_hash = (
+            str(row["human_commitment_hash"])
+            if row["human_commitment_hash"] is not None
+            else None
+        )
+        agent_hash = (
+            str(row["agent_commitment_hash"])
+            if row["agent_commitment_hash"] is not None
+            else None
+        )
 
+        if phase != SealPhase.DELIBERATED:
             return SealedPriorStatus(
                 proposal_id=str(row["proposal_id"]),
                 niche_id=str(row["niche_id"]),
@@ -604,10 +632,39 @@ class InstitutionalVault:
                 agent_committed=agent_committed,
                 human_commitment_hash=human_hash,
                 agent_commitment_hash=agent_hash,
-                revealed_human_prior=revealed_human,
-                revealed_agent_prior=revealed_agent,
-                deliberation=deliberation,
+                revealed_human_prior=None,
+                revealed_agent_prior=None,
+                deliberation=None,
             )
+
+        revealed_human = (
+            _blind_prior_from_dict(json.loads(str(row["human_prior_json"])))
+            if row["human_prior_json"] is not None
+            else None
+        )
+        revealed_agent = (
+            _blind_prior_from_dict(json.loads(str(row["agent_prior_json"])))
+            if row["agent_prior_json"] is not None
+            else None
+        )
+        deliberation = (
+            _deliberation_from_dict(json.loads(str(row["deliberation_json"])))
+            if row["deliberation_json"] is not None
+            else None
+        )
+
+        return SealedPriorStatus(
+            proposal_id=str(row["proposal_id"]),
+            niche_id=str(row["niche_id"]),
+            phase=phase,
+            human_committed=human_committed,
+            agent_committed=agent_committed,
+            human_commitment_hash=human_hash,
+            agent_commitment_hash=agent_hash,
+            revealed_human_prior=revealed_human,
+            revealed_agent_prior=revealed_agent,
+            deliberation=deliberation,
+        )
 
     def reveal_and_deliberate(
         self,
@@ -754,6 +811,173 @@ class InstitutionalVault:
 
             return delib
 
+    def record_cohort_artifact(
+        self,
+        *,
+        artifact_id: str,
+        cohort_id: str = "cohort_001",
+        artifact_kind: str,
+        payload: dict[str, Any],
+        redacted: bool = True,
+    ) -> dict[str, Any]:
+        """Persist a hashed cohort artifact in ``cohort_artifacts`` and log to ledger."""
+        clean_id = artifact_id.strip()
+        clean_cohort = cohort_id.strip()
+        clean_kind = artifact_kind.strip()
+        if not clean_id:
+            raise ValueError("artifact_id must be a non-empty string.")
+        if not clean_cohort:
+            raise ValueError("cohort_id must be a non-empty string.")
+        if not clean_kind:
+            raise ValueError("artifact_kind must be a non-empty string.")
+        if not isinstance(payload, dict):
+            raise TypeError(f"payload must be a dict, got {type(payload).__name__}")
+
+        payload_json = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+        artifact_sha256 = hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
+        created_at_utc = _utc_now_iso()
+
+        with self._lock:
+            conn = self._conn()
+            existing = conn.execute(
+                """
+                SELECT artifact_id, cohort_id, artifact_kind, artifact_sha256,
+                       redacted, ledger_entry_hash, created_at_utc
+                FROM cohort_artifacts
+                WHERE artifact_id = ?
+                """,
+                (clean_id,),
+            ).fetchone()
+            if (
+                existing is not None
+                and str(existing["artifact_sha256"]) == artifact_sha256
+                and str(existing["cohort_id"]) == clean_cohort
+                and str(existing["artifact_kind"]) == clean_kind
+                and bool(int(existing["redacted"])) == bool(redacted)
+            ):
+                return {
+                    "artifact_id": clean_id,
+                    "cohort_id": clean_cohort,
+                    "artifact_kind": clean_kind,
+                    "artifact_sha256": artifact_sha256,
+                    "redacted": bool(redacted),
+                    "ledger_entry_hash": str(existing["ledger_entry_hash"]),
+                    "created_at_utc": str(existing["created_at_utc"]),
+                }
+
+            entry_hash = self._ledger.record_event(
+                event_type="COHORT_ARTIFACT_RECORDED",
+                subject_id=clean_id,
+                payload={
+                    "artifact_id": clean_id,
+                    "cohort_id": clean_cohort,
+                    "artifact_kind": clean_kind,
+                    "artifact_sha256": artifact_sha256,
+                    "redacted": bool(redacted),
+                },
+            )
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO cohort_artifacts (
+                        artifact_id, cohort_id, artifact_kind, artifact_sha256,
+                        redacted, payload_json, ledger_entry_hash, created_at_utc
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(artifact_id) DO UPDATE SET
+                        cohort_id = excluded.cohort_id,
+                        artifact_kind = excluded.artifact_kind,
+                        artifact_sha256 = excluded.artifact_sha256,
+                        redacted = excluded.redacted,
+                        payload_json = excluded.payload_json,
+                        ledger_entry_hash = excluded.ledger_entry_hash,
+                        created_at_utc = excluded.created_at_utc
+                    """,
+                    (
+                        clean_id,
+                        clean_cohort,
+                        clean_kind,
+                        artifact_sha256,
+                        1 if redacted else 0,
+                        payload_json,
+                        entry_hash,
+                        created_at_utc,
+                    ),
+                )
+            return {
+                "artifact_id": clean_id,
+                "cohort_id": clean_cohort,
+                "artifact_kind": clean_kind,
+                "artifact_sha256": artifact_sha256,
+                "redacted": bool(redacted),
+                "ledger_entry_hash": entry_hash,
+                "created_at_utc": created_at_utc,
+            }
+
+    def list_cohort_artifacts(
+        self,
+        *,
+        cohort_id: str | None = None,
+        artifact_kind: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return persisted ``cohort_artifacts`` ordered chronologically."""
+        clauses: list[str] = []
+        params: list[str] = []
+        if cohort_id is not None and cohort_id.strip():
+            clauses.append("cohort_id = ?")
+            params.append(cohort_id.strip())
+        if artifact_kind is not None and artifact_kind.strip():
+            clauses.append("artifact_kind = ?")
+            params.append(artifact_kind.strip())
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+
+        with self._lock:
+            conn = self._conn()
+            rows = conn.execute(
+                f"""
+                SELECT artifact_id, cohort_id, artifact_kind, artifact_sha256,
+                       redacted, payload_json, ledger_entry_hash, created_at_utc
+                FROM cohort_artifacts
+                {where_sql}
+                ORDER BY rowid ASC
+                """,
+                tuple(params),
+            ).fetchall()
+            return [self._artifact_from_row(row) for row in rows]
+
+    def get_cohort_artifact(self, artifact_id: str) -> dict[str, Any]:
+        """Return a single ``cohort_artifacts`` record by ``artifact_id``."""
+        clean_id = artifact_id.strip()
+        if not clean_id:
+            raise ValueError("artifact_id must be a non-empty string.")
+        with self._lock:
+            conn = self._conn()
+            row = conn.execute(
+                """
+                SELECT artifact_id, cohort_id, artifact_kind, artifact_sha256,
+                       redacted, payload_json, ledger_entry_hash, created_at_utc
+                FROM cohort_artifacts
+                WHERE artifact_id = ?
+                """,
+                (clean_id,),
+            ).fetchone()
+            if row is None:
+                raise ValueError(f"Unknown artifact_id: {clean_id!r}")
+            return self._artifact_from_row(row)
+
+    @staticmethod
+    def _artifact_from_row(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "artifact_id": str(row["artifact_id"]),
+            "cohort_id": str(row["cohort_id"]),
+            "artifact_kind": str(row["artifact_kind"]),
+            "artifact_sha256": str(row["artifact_sha256"]),
+            "redacted": bool(int(row["redacted"])),
+            "payload": json.loads(str(row["payload_json"])),
+            "ledger_entry_hash": str(row["ledger_entry_hash"]),
+            "created_at_utc": str(row["created_at_utc"]),
+        }
+
     def list_positions(self) -> list[PortfolioPosition]:
         """Return all active cultivated ``PortfolioPosition`` records."""
         with self._lock:
@@ -810,13 +1034,19 @@ class InstitutionalVault:
                 sum(pos.allocated_pct_nav for pos in positions), 6
             )
             total_allocated_usd = round(sum(pos.allocated_usd for pos in positions), 2)
+            artifact_row = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM cohort_artifacts"
+            ).fetchone()
+            artifact_count = int(artifact_row["cnt"]) if artifact_row is not None else 0
 
             return {
                 "db_path": str(self.db_path),
+                "journal_mode": self.journal_mode,
                 "telemetry": telemetry.to_dict(),
                 "sustainability_audit": sustainability_audit.to_dict(),
                 "candidate_count": len(candidates),
                 "position_count": len(positions),
+                "cohort_artifact_count": artifact_count,
                 "total_allocated_pct_nav": total_allocated_pct,
                 "total_allocated_usd": total_allocated_usd,
                 "positions": [pos.to_dict() for pos in positions],
@@ -977,6 +1207,17 @@ class InstitutionalVault:
                     nacs_score REAL NOT NULL,
                     dual_key_proposal_id TEXT NOT NULL,
                     updated_at_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS cohort_artifacts (
+                    artifact_id TEXT PRIMARY KEY,
+                    cohort_id TEXT NOT NULL,
+                    artifact_kind TEXT NOT NULL,
+                    artifact_sha256 TEXT NOT NULL,
+                    redacted INTEGER NOT NULL DEFAULT 1,
+                    payload_json TEXT NOT NULL,
+                    ledger_entry_hash TEXT NOT NULL,
+                    created_at_utc TEXT NOT NULL
                 );
                 """
             )

@@ -33,8 +33,15 @@ from perennial.bots import (
 from perennial.collaboration import DyadicEngine
 from perennial.dogma import DogmaConstitution
 from perennial.frameworks import SustainabilityEngine
-from perennial.ledger import EpistemicLedger
+from perennial.ingest import (
+    DEFAULT_SECTORS,
+    build_redacted_scout_bundle,
+    run_ingestion_pipeline,
+)
+from perennial.ledger import EpistemicLedger, atomic_write_json
+from perennial.data import read_data_text, resolve_data_path
 from perennial.models import (
+    PERENNIAL_VERSION,
     BlindPrior,
     BotManifest,
     BotRole,
@@ -47,6 +54,14 @@ from perennial.models import (
     SupplyChainEdge,
     VerdictStatus,
 )
+from perennial.simulation import run_adversarial_gauntlet, run_gauntlet_stress
+from perennial.vault import (
+    InstitutionalVault,
+    build_cohort_snapshot,
+    export_cohort_snapshot,
+    verify_cohort_snapshot,
+)
+from perennial.workbench.server import _validate_loopback_host, run_workbench_server
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,29 +143,11 @@ def _render_table(headers: Sequence[str], rows: Sequence[Sequence[str]]) -> str:
 
 
 def _resolve_seed_data_path(explicit_path: str | None = None) -> Path:
-    """Resolve ``data/seed_niches.json`` relative to cwd or repository root."""
-    repo_root = Path(__file__).resolve().parents[2]
-    if explicit_path is not None:
-        direct = Path(explicit_path)
-        if direct.exists():
-            return direct
-        repo_relative = repo_root / explicit_path
-        if repo_relative.exists():
-            return repo_relative
-        raise FileNotFoundError(
-            f"Seed niche dataset not found at {explicit_path!r} "
-            f"(checked {direct.resolve()} and {repo_relative})."
-        )
-
-    cwd_default = Path.cwd() / "data" / "seed_niches.json"
-    if cwd_default.exists():
-        return cwd_default
-    repo_default = repo_root / "data" / "seed_niches.json"
-    if repo_default.exists():
-        return repo_default
-    raise FileNotFoundError(
-        f"Default seed dataset 'data/seed_niches.json' not found "
-        f"(checked {cwd_default} and {repo_default})."
+    """Resolve ``seed_niches.json`` from explicit path, cwd, repo ``data/``, or package data."""
+    return resolve_data_path(
+        "seed_niches.json",
+        explicit_path,
+        must_exist=explicit_path is not None,
     )
 
 
@@ -207,8 +204,8 @@ def _load_seed_dataset(
     explicit_path: str | None = None,
 ) -> tuple[Path, list[NicheCandidate], list[SampleEcosystemSpec]]:
     """Load niche candidates and sample ecosystems from ``seed_niches.json``."""
-    resolved_path = _resolve_seed_data_path(explicit_path)
-    payload = json.loads(resolved_path.read_text(encoding="utf-8"))
+    resolved_path, raw_text = read_data_text("seed_niches.json", explicit_path)
+    payload = json.loads(raw_text)
 
     if isinstance(payload, list):
         raw_candidates = payload
@@ -1325,6 +1322,475 @@ def _cmd_simulate_flywheel(args: argparse.Namespace, *, use_json: bool) -> int:
         ledger.close()
 
 
+def _parse_sectors_arg(raw_sectors: Sequence[str] | None) -> tuple[str, ...]:
+    if not raw_sectors:
+        return DEFAULT_SECTORS
+    parsed: list[str] = []
+    for item in raw_sectors:
+        for part in str(item).split(","):
+            cleaned = part.strip()
+            if cleaned and cleaned not in parsed:
+                parsed.append(cleaned)
+    return tuple(parsed) if parsed else DEFAULT_SECTORS
+
+
+def _cmd_ingest(args: argparse.Namespace, *, use_json: bool) -> int:
+    sectors = _parse_sectors_arg(args.sectors)
+    if args.db:
+        with InstitutionalVault(args.db) as vault:
+            telemetry = vault.latest_telemetry()
+            report = run_ingestion_pipeline(
+                sectors=sectors,
+                live=not args.offline,
+                snapshot_path=args.snapshot,
+                telemetry=telemetry,
+                ledger=vault.ledger,
+            )
+            upserted_count = vault.upsert_candidates(report.candidates_synthesized)
+            chain_valid, event_count = vault.ledger.verify_chain_integrity()
+    else:
+        telemetry = SustainabilityEngine().default_healthy_telemetry()
+        with EpistemicLedger(":memory:") as ledger:
+            report = run_ingestion_pipeline(
+                sectors=sectors,
+                live=not args.offline,
+                snapshot_path=args.snapshot,
+                telemetry=telemetry,
+                ledger=ledger,
+            )
+            upserted_count = 0
+            chain_valid, event_count = ledger.verify_chain_integrity()
+
+    bundle = build_redacted_scout_bundle(report)
+    scout_out_path: str | None = None
+    if args.scout_packet_out:
+        out_path = atomic_write_json(
+            args.scout_packet_out,
+            _to_jsonable(bundle),
+            indent=2,
+            sort_keys=False,
+        )
+        scout_out_path = str(out_path)
+
+    if use_json:
+        if args.scout_packets:
+            payload: dict[str, Any] = {
+                "command": "ingest",
+                **bundle,
+                "db_path": args.db,
+                "candidates_persisted": upserted_count,
+                "scout_packet_out": scout_out_path,
+                "ledger_integrity": {
+                    "chain_valid": chain_valid,
+                    "event_count": event_count,
+                },
+            }
+        else:
+            payload = {
+                "command": "ingest",
+                "batch_id": report.batch_id,
+                "mode": report.mode,
+                "observations_collected": report.observations_collected,
+                "candidates_synthesized": report.candidates_synthesized,
+                "ranked_scorecards": report.ranked_scorecards,
+                "source_counts": report.source_counts,
+                "errors": report.errors,
+                "db_path": args.db,
+                "candidates_persisted": upserted_count,
+                "scout_packet_out": scout_out_path,
+                "ledger_integrity": {
+                    "chain_valid": chain_valid,
+                    "event_count": event_count,
+                },
+            }
+        _emit_json(payload)
+        return 0
+
+    if args.scout_packets:
+        print(
+            f"# Redacted Field Scout Packets (`{report.batch_id}`, mode=`{report.mode}`)\n"
+        )
+        for pkt in bundle["scout_packets"]:
+            print(f"## `{pkt['niche_id']}` -- {pkt['name']} (`{pkt['sector']}`)")
+            print(f"- **Stage**: `{pkt['recommended_stage']}`")
+            print(f"- **Summary**: {pkt['summary']}")
+            for src in pkt["signal_sources"]:
+                print(f"- **[Source]** {src}")
+            for bn in pkt["key_bottlenecks"]:
+                print(f"- **[Bottleneck]** {bn}")
+            for q in pkt["human_field_scout_agenda"]:
+                print(f"- **[Scout Question]** {q}")
+            print("")
+        if scout_out_path is not None:
+            print(f"Redacted scout packets written to `{scout_out_path}`.")
+        return 0
+
+    print(
+        f"# Frontier Signal Ingestion (`{report.batch_id}`, mode=`{report.mode}`)\n"
+    )
+    rows = [
+        [
+            sc.niche_id,
+            sc.status.value.upper(),
+            f"{sc.nacs_score:.3f}",
+            sc.recommended_stage.value,
+            f"{sc.max_position_pct_nav * 100.0:.2f}%",
+        ]
+        for sc in report.ranked_scorecards
+    ]
+    print(
+        _render_table(
+            ["Niche ID", "Verdict", "NACS", "Stage", "Max NAV"],
+            rows,
+        )
+    )
+    if scout_out_path is not None:
+        print(f"\nRedacted scout packets written to `{scout_out_path}`.")
+    return 0
+
+
+def _cmd_vault_seal(args: argparse.Namespace, *, use_json: bool) -> int:
+    prior = BlindPrior.create(
+        participant_id=args.participant_id,
+        participant_type=args.participant_type,
+        guild=GuildCell(args.guild),
+        success_probability=args.probability,
+        confidence=args.confidence,
+        primary_thesis=args.thesis,
+        top_risks=tuple(args.risks),
+        falsification_criteria=tuple(args.falsifications),
+    )
+    with InstitutionalVault(args.db) as vault:
+        status = vault.commit_sealed_prior(
+            proposal_id=args.proposal_id,
+            niche_id=args.niche_id,
+            prior=prior,
+            salt=args.salt,
+        )
+        chain_valid, event_count = vault.ledger.verify_chain_integrity()
+
+    if use_json:
+        _emit_json(
+            {
+                "command": "vault-seal",
+                "db_path": str(args.db),
+                "status": status,
+                "ledger_integrity": {
+                    "chain_valid": chain_valid,
+                    "event_count": event_count,
+                },
+            }
+        )
+        return 0
+
+    print(f"# Sealed Blind Prior Committed (`{status.proposal_id}`)\n")
+    rows = [
+        ("Proposal ID", status.proposal_id),
+        ("Niche ID", status.niche_id),
+        ("Phase", status.phase.value),
+        ("Human Committed", "YES" if status.human_committed else "NO"),
+        ("Agent Committed", "YES" if status.agent_committed else "NO"),
+        ("Human Commitment Hash", status.human_commitment_hash or "(pending)"),
+        ("Agent Commitment Hash", status.agent_commitment_hash or "(pending)"),
+    ]
+    print(_render_table(["Field", "Value"], rows))
+    return 0
+
+
+def _cmd_vault_reveal(args: argparse.Namespace, *, use_json: bool) -> int:
+    with InstitutionalVault(args.db) as vault:
+        deliberation = vault.reveal_and_deliberate(
+            proposal_id=args.proposal_id,
+            auto_stage_position=not args.no_auto_stage,
+        )
+        positions = vault.list_positions()
+        chain_valid, event_count = vault.ledger.verify_chain_integrity()
+
+    if use_json:
+        _emit_json(
+            {
+                "command": "vault-reveal",
+                "db_path": str(args.db),
+                "proposal_id": args.proposal_id,
+                "deliberation": deliberation,
+                "positions": positions,
+                "ledger_integrity": {
+                    "chain_valid": chain_valid,
+                    "event_count": event_count,
+                },
+            }
+        )
+        return 0
+
+    print(f"# Dual-Key Cryptographic Reveal (`{deliberation.proposal_id}`)\n")
+    rows = [
+        ("Niche ID", deliberation.niche_id),
+        ("Human Prior", f"{deliberation.human_prior.success_probability:.2%}"),
+        ("Agent Prior", f"{deliberation.agent_prior.success_probability:.2%}"),
+        ("Prior Divergence", f"{deliberation.prior_divergence:.4f}"),
+        ("Sycophancy Warning", "YES" if deliberation.sycophancy_warning else "NO"),
+        ("Synthesized Probability", f"{deliberation.synthesized_probability:.2%}"),
+        ("Dual-Key Approved", "APPROVED" if deliberation.dual_key_approved else "HELD"),
+        ("Staged Positions", str(len(positions))),
+        ("Ledger Valid", f"{chain_valid} ({event_count} events)"),
+    ]
+    print(_render_table(["Field", "Value"], rows))
+    print(f"\n**Rationale**: {deliberation.rationale}")
+    return 0
+
+
+def _cmd_gauntlet(args: argparse.Namespace, *, use_json: bool) -> int:
+    report = run_adversarial_gauntlet(
+        seed=args.seed,
+        num_paths=args.num_paths,
+        horizon_months=args.horizon_months,
+    )
+    stress_scorecard = (
+        run_gauntlet_stress(
+            seed=args.seed,
+            num_paths=args.num_paths,
+            horizon_months=args.horizon_months,
+            max_drawdown_bound=args.max_drawdown_bound,
+        )
+        if args.stress
+        else None
+    )
+    if args.db:
+        with InstitutionalVault(args.db) as vault:
+            vault.record_cohort_artifact(
+                artifact_id="cohort_001:gauntlet_report:latest",
+                cohort_id="cohort_001",
+                artifact_kind="gauntlet_report",
+                payload=_to_jsonable(report),
+                redacted=True,
+            )
+            if stress_scorecard is not None:
+                vault.record_cohort_artifact(
+                    artifact_id="cohort_001:stress_scorecard:latest",
+                    cohort_id="cohort_001",
+                    artifact_kind="stress_scorecard",
+                    payload=_to_jsonable(stress_scorecard),
+                    redacted=True,
+                )
+
+    exit_code = 0 if (stress_scorecard is None or stress_scorecard.all_passed) else 1
+    if use_json:
+        payload: dict[str, Any] = {
+            "command": "gauntlet",
+            "seed": report.seed,
+            "num_paths": report.num_paths,
+            "horizon_months": report.horizon_months,
+            "all_perennial_invariants_held": report.all_perennial_invariants_held,
+            "summaries": report.summaries,
+            "perennial_outperformance_notes": report.perennial_outperformance_notes,
+        }
+        if stress_scorecard is not None:
+            payload["stress_scorecard"] = stress_scorecard
+        _emit_json(payload)
+        return exit_code
+
+    print(
+        f"# Adversarial Multi-Regime Monte Carlo Gauntlet "
+        f"(seed={report.seed}, paths={report.num_paths}, horizon={report.horizon_months}m)\n"
+    )
+    rows = [
+        [
+            s.regime.value,
+            s.archetype.value,
+            f"{s.survival_rate:.1%}",
+            f"{s.median_terminal_nav_multiple:.2f}x",
+            f"{s.p10_terminal_nav_multiple:.2f}x",
+            f"{s.mean_max_drawdown_pct:.1%}",
+            f"{s.min_runway_months_observed:.1f}m",
+            f"{s.counterparty_ecosystem_health:.2f}",
+            "OK" if s.dogma_invariants_preserved else "BREACH",
+        ]
+        for s in report.summaries
+    ]
+    print(
+        _render_table(
+            [
+                "Regime",
+                "Archetype",
+                "Survival",
+                "Median",
+                "P10",
+                "Mean Max DD",
+                "Min Runway",
+                "Eco Health",
+                "Invariants",
+            ],
+            rows,
+        )
+    )
+    print(f"\n**All Perennial Invariants Held**: `{report.all_perennial_invariants_held}`")
+    for note in report.perennial_outperformance_notes:
+        print(f"- {note}")
+
+    if stress_scorecard is not None:
+        print(
+            f"\n## Stress Scenarios (max_drawdown_bound={stress_scorecard.max_drawdown_bound:.2%}) "
+            f"-- Overall: `{stress_scorecard.overall_verdict}`\n"
+        )
+        stress_rows = [
+            [
+                sc.scenario.value,
+                sc.verdict,
+                f"{sc.survival_rate:.1%}",
+                f"{sc.observed_max_drawdown_pct:.2%}",
+                f"{sc.max_drawdown_bound:.2%}",
+                f"{sc.min_runway_months_observed:.1f}m",
+                f"{sc.max_implied_extraction_ratio:.4f}",
+                f"{sc.mean_slippage_bps:.1f}",
+                "; ".join(sc.breach_reasons) if sc.breach_reasons else "(none)",
+            ]
+            for sc in stress_scorecard.scenarios
+        ]
+        print(
+            _render_table(
+                [
+                    "Scenario",
+                    "Verdict",
+                    "Survival",
+                    "Obs Max DD",
+                    "DD Bound",
+                    "Min Runway",
+                    "Max Extraction",
+                    "Slippage (bps)",
+                    "Breaches",
+                ],
+                stress_rows,
+            )
+        )
+    return exit_code
+
+
+def _cmd_snapshot(args: argparse.Namespace, *, use_json: bool) -> int:
+    if args.out is not None:
+        with InstitutionalVault(args.db) as vault:
+            bundle, written_path = export_cohort_snapshot(
+                vault,
+                out_path=args.out,
+                cohort_id=args.cohort_id,
+                seed=args.seed,
+                num_paths=args.num_paths,
+                horizon_months=args.horizon_months,
+                max_drawdown_bound=args.max_drawdown_bound,
+                snapshot_path=args.snapshot,
+            )
+        verification = (
+            verify_cohort_snapshot(
+                args.verify,
+                snapshot_path=args.snapshot,
+                replay_offline=not args.no_replay,
+            )
+            if args.verify is not None
+            else None
+        )
+        exit_code = 0 if (verification is None or verification["verified"]) else 1
+        if use_json:
+            payload: dict[str, Any] = {
+                "command": "snapshot",
+                "mode": "export_and_verify" if verification is not None else "export",
+                "db_path": str(args.db),
+                "out_path": str(written_path) if written_path is not None else None,
+                "cohort_id": bundle["cohort_id"],
+                "bundle_sha256": bundle["bundle_sha256"],
+                "section_hashes": bundle["section_hashes"],
+                "redacted": bundle["redacted"],
+                "observations_collected": bundle["ingest"]["observations_collected"],
+                "sealed_prior_count": len(bundle["sealed_priors"]),
+                "stress_verdict": bundle["gauntlet"]["stress_scorecard"]["overall_verdict"],
+            }
+            if verification is not None:
+                payload["verification"] = verification
+            _emit_json(payload)
+            return exit_code
+
+        print(f"# Cohort Snapshot Exported (`{bundle['cohort_id']}`)\n")
+        rows = [
+            ("Output Path", str(written_path)),
+            ("Bundle SHA-256", bundle["bundle_sha256"]),
+            ("Redacted", str(bundle["redacted"])),
+            ("Observations", str(bundle["ingest"]["observations_collected"])),
+            ("Sealed Proposals", str(len(bundle["sealed_priors"]))),
+            ("Stress Verdict", bundle["gauntlet"]["stress_scorecard"]["overall_verdict"]),
+        ]
+        if verification is not None:
+            rows.append(("Verification", verification["verdict"]))
+        print(_render_table(["Field", "Value"], rows))
+        return exit_code
+
+    if args.verify is not None:
+        verification = verify_cohort_snapshot(
+            args.verify,
+            snapshot_path=args.snapshot,
+            replay_offline=not args.no_replay,
+        )
+        exit_code = 0 if verification["verified"] else 1
+        if use_json:
+            _emit_json(
+                {
+                    "command": "snapshot",
+                    "mode": "verify",
+                    "verify_path": str(args.verify),
+                    **verification,
+                }
+            )
+            return exit_code
+
+        print(f"# Cohort Snapshot Verification: `{verification['verdict']}`\n")
+        rows = [
+            ("File", str(args.verify)),
+            ("Verdict", verification["verdict"]),
+            ("Hash Match", str(verification["hash_match"])),
+            ("Redaction Valid", str(verification["redaction_valid"])),
+            ("Offline Replay Valid", str(verification["offline_replay_valid"])),
+            ("Bundle SHA-256", str(verification["bundle_sha256"])),
+        ]
+        print(_render_table(["Check", "Result"], rows))
+        if verification["errors"]:
+            print("\n## Errors")
+            for err in verification["errors"]:
+                print(f"- {err}")
+        return exit_code
+
+    with InstitutionalVault(args.db) as vault:
+        bundle = build_cohort_snapshot(
+            vault,
+            cohort_id=args.cohort_id,
+            seed=args.seed,
+            num_paths=args.num_paths,
+            horizon_months=args.horizon_months,
+            max_drawdown_bound=args.max_drawdown_bound,
+            snapshot_path=args.snapshot,
+        )
+    if use_json:
+        _emit_json(bundle)
+        return 0
+    print(f"# Cohort Snapshot (`{bundle['cohort_id']}`)\n")
+    rows = [
+        ("Bundle SHA-256", bundle["bundle_sha256"]),
+        ("Redacted", str(bundle["redacted"])),
+        ("Observations", str(bundle["ingest"]["observations_collected"])),
+        ("Sealed Proposals", str(len(bundle["sealed_priors"]))),
+        ("Stress Verdict", bundle["gauntlet"]["stress_scorecard"]["overall_verdict"]),
+    ]
+    print(_render_table(["Field", "Value"], rows))
+    return 0
+
+
+def _cmd_serve(args: argparse.Namespace, *, use_json: bool) -> int:
+    del use_json
+    validated_host = _validate_loopback_host(args.host)
+    run_workbench_server(
+        db_path=args.db,
+        host=validated_host,
+        port=args.port,
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Construct the ``perennial`` CLI argument parser."""
     common = argparse.ArgumentParser(add_help=False)
@@ -1341,6 +1807,12 @@ def build_parser() -> argparse.ArgumentParser:
             "The Perennial Institution: Dogma-governed niche discovery, "
             "polycentric industry cultivation, and mutualistic human-agent bots."
         ),
+    )
+    parser.add_argument(
+        "-V",
+        "--version",
+        action="version",
+        version=f"%(prog)s {PERENNIAL_VERSION}",
     )
     parser.add_argument(
         "--json",
@@ -1490,6 +1962,287 @@ def build_parser() -> argparse.ArgumentParser:
         help="Realized Stage 4 surplus (USD) for Stage 6 Canon VII waterfall.",
     )
 
+    # ingest
+    p_ingest = subparsers.add_parser(
+        "ingest",
+        parents=[common],
+        help="Ingest public-domain signals (or deterministic offline snapshot), synthesize niches, and optionally emit redacted scout packets.",
+    )
+    p_ingest.add_argument(
+        "--offline",
+        action="store_true",
+        help="Use deterministic offline_signal_snapshot.json instead of live HTTP connectors.",
+    )
+    p_ingest.add_argument(
+        "--snapshot",
+        type=str,
+        default=None,
+        help="Optional explicit path to offline_signal_snapshot.json.",
+    )
+    p_ingest.add_argument(
+        "--sectors",
+        nargs="*",
+        default=None,
+        help="Optional sector tracks to ingest (defaults to robotics, additive_manufacturing, industrial_grid_water).",
+    )
+    p_ingest.add_argument(
+        "--db",
+        type=str,
+        default=None,
+        help="Optional SQLite InstitutionalVault path for persisting candidates and ledger events.",
+    )
+    p_ingest.add_argument(
+        "--scout-packets",
+        action="store_true",
+        help="Emit anti-anchoring scout packets with nacs_score, sub-weights, and probabilities stripped.",
+    )
+    p_ingest.add_argument(
+        "--scout-packet-out",
+        type=str,
+        default=None,
+        help="Write redacted scout packets JSON bundle to the given file path.",
+    )
+
+    # vault-seal
+    p_vseal = subparsers.add_parser(
+        "vault-seal",
+        parents=[common],
+        help="Cryptographically seal an independent human or agent BlindPrior into InstitutionalVault.",
+    )
+    p_vseal.add_argument(
+        "--db",
+        type=str,
+        default=str(InstitutionalVault.DEFAULT_DB_PATH),
+        help="SQLite InstitutionalVault path.",
+    )
+    p_vseal.add_argument(
+        "--proposal-id",
+        required=True,
+        type=str,
+        help="Unique underwriting proposal identifier.",
+    )
+    p_vseal.add_argument(
+        "--niche-id",
+        required=True,
+        type=str,
+        help="Target niche identifier.",
+    )
+    p_vseal.add_argument(
+        "--participant-id",
+        required=True,
+        type=str,
+        help="Human steward or bot participant identifier.",
+    )
+    p_vseal.add_argument(
+        "--participant-type",
+        required=True,
+        choices=("human", "agent"),
+        help="Participant counterparty type ('human' or 'agent').",
+    )
+    p_vseal.add_argument(
+        "--guild",
+        default=GuildCell.FRONTIER_CARTOGRAPHY.value,
+        choices=[g.value for g in GuildCell],
+        help="Symbiotic guild cell.",
+    )
+    p_vseal.add_argument(
+        "--probability",
+        required=True,
+        type=float,
+        help="Independent prior success probability in [0.0, 1.0].",
+    )
+    p_vseal.add_argument(
+        "--confidence",
+        required=True,
+        type=float,
+        help="Independent prior confidence in [0.0, 1.0].",
+    )
+    p_vseal.add_argument(
+        "--thesis",
+        required=True,
+        type=str,
+        help="Primary underwriting thesis.",
+    )
+    p_vseal.add_argument(
+        "--risk",
+        dest="risks",
+        action="append",
+        default=[],
+        help="Key structural risk (repeatable).",
+    )
+    p_vseal.add_argument(
+        "--falsification",
+        dest="falsifications",
+        action="append",
+        required=True,
+        help="Exogenous Popperian falsification criterion (repeatable, >= 1 required).",
+    )
+    p_vseal.add_argument(
+        "--salt",
+        type=str,
+        default=None,
+        help="Optional explicit commitment salt (random 128-bit hex if omitted).",
+    )
+
+    # vault-reveal
+    p_vreveal = subparsers.add_parser(
+        "vault-reveal",
+        parents=[common],
+        help="Reveal dual-key sealed priors, execute DyadicEngine deliberation, and stage approved positions.",
+    )
+    p_vreveal.add_argument(
+        "--db",
+        type=str,
+        default=str(InstitutionalVault.DEFAULT_DB_PATH),
+        help="SQLite InstitutionalVault path.",
+    )
+    p_vreveal.add_argument(
+        "--proposal-id",
+        required=True,
+        type=str,
+        help="Proposal identifier to reveal and deliberate.",
+    )
+    p_vreveal.add_argument(
+        "--no-auto-stage",
+        action="store_true",
+        help="Do not automatically stage an approved PortfolioPosition after deliberation.",
+    )
+
+    # gauntlet
+    p_gauntlet = subparsers.add_parser(
+        "gauntlet",
+        parents=[common],
+        help="Run the multi-regime adversarial Monte Carlo gauntlet across all 5 ShockRegimes.",
+    )
+    p_gauntlet.add_argument(
+        "--seed",
+        type=int,
+        default=20261129,
+        help="Deterministic PRNG seed (default: 20261129).",
+    )
+    p_gauntlet.add_argument(
+        "--num-paths",
+        "--paths",
+        dest="num_paths",
+        type=int,
+        default=120,
+        help="Monte Carlo paths per regime/archetype (default: 120).",
+    )
+    p_gauntlet.add_argument(
+        "--horizon-months",
+        type=int,
+        default=120,
+        help="Simulation horizon in months (default: 120).",
+    )
+    p_gauntlet.add_argument(
+        "--stress",
+        action="store_true",
+        help="Run drawdown, volatility, and liquidity/slippage stress scenarios with PASS/FAIL bounds.",
+    )
+    p_gauntlet.add_argument(
+        "--max-drawdown-bound",
+        type=float,
+        default=0.25,
+        help="Maximum allowable peak-to-trough drawdown bound for --stress (default: 0.25).",
+    )
+    p_gauntlet.add_argument(
+        "--db",
+        type=str,
+        default=None,
+        help="Optional SQLite InstitutionalVault path for persisting gauntlet/stress cohort_artifacts.",
+    )
+
+    # snapshot
+    p_snapshot = subparsers.add_parser(
+        "snapshot",
+        parents=[common],
+        help="Export or verify deterministic, redacted Cohort 001 JSON bundles with offline replay.",
+    )
+    p_snapshot.add_argument(
+        "--db",
+        type=str,
+        default=str(InstitutionalVault.DEFAULT_DB_PATH),
+        help="SQLite InstitutionalVault path.",
+    )
+    p_snapshot.add_argument(
+        "--cohort-id",
+        type=str,
+        default="cohort_001",
+        help="Cohort identifier (default: cohort_001).",
+    )
+    p_snapshot.add_argument(
+        "--out",
+        type=str,
+        default=None,
+        help="Atomically write deterministic redacted snapshot JSON bundle to this path.",
+    )
+    p_snapshot.add_argument(
+        "--verify",
+        type=str,
+        default=None,
+        help="Verify an existing snapshot JSON bundle (SHA-256, redaction, and offline replay).",
+    )
+    p_snapshot.add_argument(
+        "--seed",
+        type=int,
+        default=20261129,
+        help="Deterministic gauntlet/stress PRNG seed (default: 20261129).",
+    )
+    p_snapshot.add_argument(
+        "--num-paths",
+        type=int,
+        default=30,
+        help="Gauntlet/stress Monte Carlo paths per scenario (default: 30).",
+    )
+    p_snapshot.add_argument(
+        "--horizon-months",
+        type=int,
+        default=36,
+        help="Gauntlet/stress simulation horizon in months (default: 36).",
+    )
+    p_snapshot.add_argument(
+        "--max-drawdown-bound",
+        type=float,
+        default=0.25,
+        help="Stress scorecard max drawdown bound (default: 0.25).",
+    )
+    p_snapshot.add_argument(
+        "--snapshot",
+        type=str,
+        default=None,
+        help="Optional explicit path to offline_signal_snapshot.json.",
+    )
+    p_snapshot.add_argument(
+        "--no-replay",
+        action="store_true",
+        help="Skip offline ingest/gauntlet replay during --verify (checks SHA-256 + redaction only).",
+    )
+
+    # serve
+    p_serve = subparsers.add_parser(
+        "serve",
+        parents=[common],
+        help="Start the loopback-only Symbiotic Guild Workbench HTTP server.",
+    )
+    p_serve.add_argument(
+        "--db",
+        type=str,
+        default=str(InstitutionalVault.DEFAULT_DB_PATH),
+        help="SQLite InstitutionalVault path.",
+    )
+    p_serve.add_argument(
+        "--host",
+        type=str,
+        default="127.0.0.1",
+        help="Strict IPv4 loopback bind host ('127.0.0.1' only).",
+    )
+    p_serve.add_argument(
+        "--port",
+        type=int,
+        default=8765,
+        help="Bind port (default: 8765).",
+    )
+
     return parser
 
 
@@ -1509,6 +2262,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         "deliberate": _cmd_deliberate,
         "cultivate": _cmd_cultivate,
         "simulate-flywheel": _cmd_simulate_flywheel,
+        "ingest": _cmd_ingest,
+        "vault-seal": _cmd_vault_seal,
+        "vault-reveal": _cmd_vault_reveal,
+        "gauntlet": _cmd_gauntlet,
+        "snapshot": _cmd_snapshot,
+        "serve": _cmd_serve,
     }
     handler = dispatch.get(args.command)
     if handler is None:

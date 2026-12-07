@@ -2,6 +2,7 @@
 
 Exposes a local stdlib ``ThreadingHTTPServer`` serving:
 - ``GET /``: Self-contained Perennial Symbiotic Guild Workbench HTML+JS interface
+- ``GET /api/health``: Strict loopback liveness, version, SQLite WAL, and ledger integrity probe
 - ``GET /api/status``: Institutional vault summary + SHA-256 ledger integrity status
 - ``GET /api/candidates``: Ranked frontier niche scorecards & candidates (auto-seeding if empty)
 - ``POST /api/seed``: Explicit catalog seeding from ``data/seed_niches.json``
@@ -13,8 +14,10 @@ Exposes a local stdlib ``ThreadingHTTPServer`` serving:
 
 from __future__ import annotations
 
+import hashlib
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
 import json
 from pathlib import Path
 from typing import Any
@@ -22,30 +25,75 @@ from urllib.parse import unquote, urlparse
 
 from perennial.bots.signal_cartographer import SignalCartographerBot
 from perennial.frameworks.discovery import NicheDiscoveryEngine
-from perennial.models import BlindPrior, GuildCell, NicheCandidate
+from perennial.data import read_data_text, resolve_data_path
+from perennial.models import (
+    PERENNIAL_VERSION,
+    BlindPrior,
+    GauntletReport,
+    GuildCell,
+    NicheCandidate,
+    StrategyArchetype,
+    StressScorecard,
+)
+from perennial.simulation.gauntlet import run_adversarial_gauntlet, run_gauntlet_stress
 from perennial.vault.state_vault import InstitutionalVault
 
 MAX_REQUEST_BODY_BYTES: int = 1_048_576  # 1 MiB
+ALLOWED_LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1"})
+
+
+def _validate_loopback_host(host: str) -> str:
+    """Validate that the HTTP bind host is strictly the IPv4 loopback literal '127.0.0.1'."""
+    if not isinstance(host, str) or host not in ALLOWED_LOOPBACK_HOSTS:
+        raise ValueError(
+            f"Workbench server host must be in {sorted(ALLOWED_LOOPBACK_HOSTS)}, got {host!r}."
+        )
+    return host
+
+
+def _is_loopback_origin(origin: str) -> bool:
+    """Return True if an HTTP ``Origin`` header identifies a loopback HTTP(S) origin."""
+    cleaned = origin.strip()
+    if not cleaned or cleaned.lower() == "null":
+        return False
+    try:
+        parsed = urlparse(cleaned)
+        _ = parsed.port
+    except ValueError:
+        return False
+    if parsed.scheme.lower() not in {"http", "https"}:
+        return False
+    if parsed.username or parsed.password:
+        return False
+    if parsed.path not in ("", "/") or parsed.params or parsed.query or parsed.fragment:
+        return False
+    hostname = parsed.hostname
+    if not hostname:
+        return False
+    lowered = hostname.lower()
+    if lowered == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(lowered).is_loopback
+    except ValueError:
+        return False
 
 
 def _default_seed_catalog_path() -> Path:
-    """Resolve ``data/seed_niches.json`` relative to repository root or CWD."""
-    repo_candidate = Path(__file__).resolve().parents[3] / "data" / "seed_niches.json"
-    if repo_candidate.is_file():
-        return repo_candidate
-    cwd_candidate = Path.cwd() / "data" / "seed_niches.json"
-    return cwd_candidate
+    """Resolve ``seed_niches.json`` from CWD, repo ``data/``, or bundled package data."""
+    return resolve_data_path("seed_niches.json")
 
 
 def _seed_vault_from_catalog(
     vault: InstitutionalVault,
     catalog_path: Path | None = None,
 ) -> int:
-    """Load ``NicheCandidate`` records from ``data/seed_niches.json`` into ``vault``."""
-    target = catalog_path if catalog_path is not None else _default_seed_catalog_path()
-    if not target.is_file():
+    """Load ``NicheCandidate`` records from ``seed_niches.json`` into ``vault``."""
+    try:
+        _, raw_text = read_data_text("seed_niches.json", catalog_path)
+    except FileNotFoundError:
         return 0
-    raw = json.loads(target.read_text(encoding="utf-8"))
+    raw = json.loads(raw_text)
     raw_niches = raw.get("niches", [])
     candidates = [NicheCandidate.from_dict(item) for item in raw_niches]
     if not candidates:
@@ -71,6 +119,43 @@ def _parse_string_list(raw: Any, field_name: str) -> list[str]:
     else:
         raise ValueError(f"{field_name} must be a list of strings.")
     return items
+
+
+def _summarize_gauntlet_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Extract compact Perennial resilience metrics from a ``GauntletReport`` dict."""
+    summaries = payload.get("summaries", [])
+    perennial_rows = [
+        row
+        for row in summaries
+        if str(row.get("archetype")) == StrategyArchetype.PERENNIAL_SYMBIOTIC.value
+    ]
+    min_survival = (
+        round(min(float(r["survival_rate"]) for r in perennial_rows), 4)
+        if perennial_rows
+        else 0.0
+    )
+    worst_mean_dd = (
+        round(max(float(r["mean_max_drawdown_pct"]) for r in perennial_rows), 4)
+        if perennial_rows
+        else 0.0
+    )
+    min_runway = (
+        round(min(float(r["min_runway_months_observed"]) for r in perennial_rows), 2)
+        if perennial_rows
+        else 0.0
+    )
+    return {
+        "seed": int(payload.get("seed", 20261129)),
+        "num_paths": int(payload.get("num_paths", 0)),
+        "horizon_months": int(payload.get("horizon_months", 0)),
+        "all_perennial_invariants_held": bool(
+            payload.get("all_perennial_invariants_held", False)
+        ),
+        "regime_count": len(perennial_rows),
+        "perennial_min_survival_rate": min_survival,
+        "perennial_worst_mean_max_drawdown_pct": worst_mean_dd,
+        "perennial_min_runway_months": min_runway,
+    }
 
 
 WORKBENCH_HTML: str = """<!DOCTYPE html>
@@ -361,6 +446,49 @@ Field technician retraining bottleneck during early skid commissioning</textarea
       </div>
     </section>
 
+    <section class="card" aria-label="Cohort 001 Summary and Stress Scorecard">
+      <h2>
+        <span>Cohort 001 Summary &amp; Risk-Bound Stress Scorecard</span>
+        <span id="cohortVerdictBadge" class="pill ok">Checking Cohort 001...</span>
+      </h2>
+      <div id="cohortMetaRow" class="banner" style="margin-bottom: 0.9rem;">Loading Cohort 001 vault state...</div>
+      <div class="two-col">
+        <div>
+          <h3>Stress Scorecard (Drawdown, Volatility &amp; Liquidity/Slippage)</h3>
+          <div style="overflow-x: auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Scenario</th>
+                  <th>Verdict</th>
+                  <th>Obs Max DD</th>
+                  <th>Bound</th>
+                  <th>Min Runway</th>
+                  <th>Slippage (bps)</th>
+                </tr>
+              </thead>
+              <tbody id="stressScorecardBody"></tbody>
+            </table>
+          </div>
+        </div>
+        <div>
+          <h3>Cohort 001 Sealed Commitments &amp; Recorded Artifacts</h3>
+          <div style="overflow-x: auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th>Proposal / Artifact</th>
+                  <th>Phase / Kind</th>
+                  <th>SHA-256 Digest</th>
+                </tr>
+              </thead>
+              <tbody id="cohortRegistryBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <div class="two-col">
       <section class="card" aria-label="Active Cultivated Portfolio Positions">
         <h2>Active Cultivated Portfolio Positions</h2>
@@ -424,13 +552,74 @@ Field technician retraining bottleneck during early skid commissioning</textarea
     }
 
     async function loadDashboard() {
-      const [status, catalog] = await Promise.all([
+      const [status, catalog, cohort] = await Promise.all([
         api("/api/status"),
-        api("/api/candidates")
+        api("/api/candidates"),
+        api("/api/cohort/summary")
       ]);
       renderStatus(status);
       renderCandidates(catalog.ranked_scorecards || []);
+      renderCohortSummary(cohort);
       await refreshProposalQuietly();
+    }
+
+    function renderCohortSummary(cohort) {
+      const sc = cohort.stress_scorecard || {};
+      const badge = el("cohortVerdictBadge");
+      const ok = sc.overall_verdict === "PASS";
+      badge.className = "pill " + (ok ? "ok" : "veto");
+      badge.textContent = "Stress: " + (sc.overall_verdict || "UNKNOWN") + " | WAL: " + (cohort.journal_mode || "unknown").toUpperCase();
+
+      const vs = cohort.vault_summary || {};
+      const gs = cohort.gauntlet_summary || {};
+      const sh = cohort.snapshot_hashes || {};
+      const props = cohort.sealed_proposals || [];
+      const arts = cohort.cohort_artifacts || [];
+      const snapHashShort = sh.latest_snapshot_bundle_sha256 ? sh.latest_snapshot_bundle_sha256.slice(0, 12) : "none";
+      const sealHashShort = sh.vault_seals_sha256 ? sh.vault_seals_sha256.slice(0, 12) : "none";
+      el("cohortMetaRow").textContent =
+        `Cohort: ${cohort.cohort_id} | SQLite Mode: ${cohort.journal_mode} | ` +
+        `Gauntlet Invariants: ${gs.all_perennial_invariants_held ? "OK" : "CHECK"} | ` +
+        `Sealed Proposals: ${props.length} | Artifacts: ${arts.length} | Positions: ${vs.position_count ?? 0} | ` +
+        `Seals SHA: ${sealHashShort} | Snapshot SHA: ${snapHashShort}`;
+
+      const scenarios = sc.scenarios || [];
+      el("stressScorecardBody").innerHTML = scenarios.length ? scenarios.map((row) => {
+        const cls = row.passed ? "ok" : "veto";
+        return `
+          <tr>
+            <td><strong>${esc(row.scenario)}</strong></td>
+            <td><span class="pill ${cls}">${esc(row.verdict)}</span></td>
+            <td style="font-family:var(--mono);">${(row.observed_max_drawdown_pct * 100).toFixed(2)}%</td>
+            <td style="font-family:var(--mono);">${(row.max_drawdown_bound * 100).toFixed(2)}%</td>
+            <td style="font-family:var(--mono);">${Number(row.min_runway_months_observed).toFixed(1)}m</td>
+            <td style="font-family:var(--mono);">${Number(row.mean_slippage_bps).toFixed(1)}</td>
+          </tr>
+        `;
+      }).join("") : `<tr><td colspan="6" style="color:var(--muted);">No stress scenarios available.</td></tr>`;
+
+      const regRows = [];
+      for (const p of props) {
+        const hHash = p.human_commitment_hash ? p.human_commitment_hash.slice(0, 12) : "pending";
+        const aHash = p.agent_commitment_hash ? p.agent_commitment_hash.slice(0, 12) : "pending";
+        regRows.push(`
+          <tr>
+            <td><strong>${esc(p.proposal_id)}</strong><br><span style="color:var(--muted);font-size:0.78rem;">${esc(p.niche_id)}</span></td>
+            <td><span class="pill ${p.phase === "deliberated" ? "ok" : "warn"}">${esc(p.phase)}</span></td>
+            <td style="font-family:var(--mono);font-size:0.74rem;">H:${esc(hHash)} / A:${esc(aHash)}</td>
+          </tr>
+        `);
+      }
+      for (const a of arts) {
+        regRows.push(`
+          <tr>
+            <td><strong>${esc(a.artifact_id)}</strong></td>
+            <td><span class="pill ok">${esc(a.artifact_kind)}</span></td>
+            <td style="font-family:var(--mono);font-size:0.74rem;">${esc(a.artifact_sha256.slice(0, 18))}...</td>
+          </tr>
+        `);
+      }
+      el("cohortRegistryBody").innerHTML = regRows.length ? regRows.join("") : `<tr><td colspan="3" style="color:var(--muted);">No sealed proposals or artifacts recorded yet.</td></tr>`;
     }
 
     function renderStatus(status) {
@@ -582,8 +771,9 @@ Field technician retraining bottleneck during early skid commissioning</textarea
         });
         renderProposalState(st);
         setBanner("Agent blind prior cryptographically sealed (probability hidden).");
-        const status = await api("/api/status");
+        const [status, cohort] = await Promise.all([api("/api/status"), api("/api/cohort/summary")]);
         renderStatus(status);
+        renderCohortSummary(cohort);
       } catch (err) {
         setBanner("Agent seal error: " + err.message);
       }
@@ -605,8 +795,9 @@ Field technician retraining bottleneck during early skid commissioning</textarea
         });
         renderProposalState(st);
         setBanner("Human steward blind prior sealed.");
-        const status = await api("/api/status");
+        const [status, cohort] = await Promise.all([api("/api/status"), api("/api/cohort/summary")]);
         renderStatus(status);
+        renderCohortSummary(cohort);
       } catch (err) {
         setBanner("Human seal error: " + err.message);
       }
@@ -661,7 +852,31 @@ class _WorkbenchHTTPServer(ThreadingHTTPServer):
     ) -> None:
         self.vault: InstitutionalVault = vault
         self.discovery: NicheDiscoveryEngine = NicheDiscoveryEngine()
+        self._cached_stress_scorecard: StressScorecard | None = None
+        self._cached_gauntlet_summary: dict[str, Any] | None = None
         super().__init__(server_address, handler_class)
+
+    def get_stress_scorecard(self) -> StressScorecard:
+        """Return deterministic cached Cohort 001 stress scorecard."""
+        if self._cached_stress_scorecard is None:
+            self._cached_stress_scorecard = run_gauntlet_stress(
+                seed=20261129,
+                num_paths=15,
+                horizon_months=24,
+                max_drawdown_bound=0.25,
+            )
+        return self._cached_stress_scorecard
+
+    def get_gauntlet_summary(self) -> dict[str, Any]:
+        """Return compact deterministic Cohort 001 gauntlet summary."""
+        if self._cached_gauntlet_summary is None:
+            report: GauntletReport = run_adversarial_gauntlet(
+                seed=20261129,
+                num_paths=15,
+                horizon_months=24,
+            )
+            self._cached_gauntlet_summary = _summarize_gauntlet_payload(report.to_dict())
+        return self._cached_gauntlet_summary
 
 
 class _WorkbenchRequestHandler(BaseHTTPRequestHandler):
@@ -673,12 +888,53 @@ class _WorkbenchRequestHandler(BaseHTTPRequestHandler):
         """Suppress noisy stderr access logging during programmatic & test execution."""
         return
 
+    def _enforce_loopback_origin(self) -> bool:
+        """Allow requests with missing Origin; reject non-loopback Origin with HTTP 403."""
+        origin = self.headers.get("Origin")
+        if origin is None:
+            return True
+        if not _is_loopback_origin(origin):
+            if self.command == "POST":
+                raw_len = self.headers.get("Content-Length", "0").strip()
+                if raw_len.isdigit():
+                    cl = int(raw_len)
+                    if 0 < cl <= 65_536:
+                        self.rfile.read(cl)
+            self._send_json(
+                HTTPStatus.FORBIDDEN,
+                {"error": f"Forbidden: non-loopback Origin {origin!r} rejected."},
+            )
+            return False
+        return True
+
     def do_GET(self) -> None:  # noqa: N802
+        if not self._enforce_loopback_origin():
+            return
         parsed = urlparse(self.path)
         route = parsed.path
 
         if route in ("/", "/index.html"):
             self._send_html(HTTPStatus.OK, WORKBENCH_HTML)
+            return
+
+        if route == "/api/health":
+            chain_valid, verified_count = (
+                self.server.vault.ledger.verify_chain_integrity()
+            )
+            host_addr, port_num = self.server.server_address[:2]
+            status_ok = bool(chain_valid)
+            self._send_json(
+                HTTPStatus.OK if status_ok else HTTPStatus.SERVICE_UNAVAILABLE,
+                {
+                    "status": "ok" if status_ok else "degraded",
+                    "version": PERENNIAL_VERSION,
+                    "host": str(host_addr),
+                    "port": int(port_num),
+                    "journal_mode": self.server.vault.journal_mode,
+                    "chain_valid": chain_valid,
+                    "verified_entry_count": verified_count,
+                },
+            )
             return
 
         if route == "/api/status":
@@ -706,6 +962,82 @@ class _WorkbenchRequestHandler(BaseHTTPRequestHandler):
                     "count": len(candidates),
                     "candidates": [c.to_dict() for c in candidates],
                     "ranked_scorecards": [s.to_dict() for s in ranked],
+                },
+            )
+            return
+
+        if route == "/api/cohort/summary":
+            vault_summary = self.server.vault.vault_summary()
+            proposals = [
+                st.to_dict() for st in self.server.vault.list_proposal_statuses()
+            ]
+            raw_artifacts = self.server.vault.list_cohort_artifacts(cohort_id="cohort_001")
+            artifacts = [
+                {
+                    "artifact_id": art["artifact_id"],
+                    "cohort_id": art["cohort_id"],
+                    "artifact_kind": art["artifact_kind"],
+                    "artifact_sha256": art["artifact_sha256"],
+                    "redacted": art["redacted"],
+                    "created_at_utc": art["created_at_utc"],
+                }
+                for art in raw_artifacts
+            ]
+
+            persisted_stress = [
+                a for a in raw_artifacts if a["artifact_kind"] == "stress_scorecard"
+            ]
+            stress_scorecard = (
+                persisted_stress[-1]["payload"]
+                if persisted_stress
+                else self.server.get_stress_scorecard().to_dict()
+            )
+
+            persisted_gauntlet = [
+                a for a in raw_artifacts if a["artifact_kind"] == "gauntlet_report"
+            ]
+            gauntlet_summary = (
+                _summarize_gauntlet_payload(persisted_gauntlet[-1]["payload"])
+                if persisted_gauntlet
+                else self.server.get_gauntlet_summary()
+            )
+
+            snap_artifacts = [
+                a for a in raw_artifacts if a["artifact_kind"] == "cohort_snapshot_bundle"
+            ]
+            latest_snap = snap_artifacts[-1] if snap_artifacts else None
+            latest_snap_bundle_sha = (
+                latest_snap["payload"].get("bundle_sha256")
+                if latest_snap is not None and isinstance(latest_snap.get("payload"), dict)
+                else None
+            )
+            vault_seals_sha256 = hashlib.sha256(
+                json.dumps(proposals, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            ).hexdigest()
+            recent_events = self.server.vault.ledger.list_events(limit=1)
+            ledger_head_hash = (
+                str(recent_events[-1]["entry_hash"]) if recent_events else None
+            )
+
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "cohort_id": "cohort_001",
+                    "redacted": True,
+                    "journal_mode": self.server.vault.journal_mode,
+                    "vault_summary": vault_summary,
+                    "sealed_proposals": proposals,
+                    "cohort_artifacts": artifacts,
+                    "stress_scorecard": stress_scorecard,
+                    "gauntlet_summary": gauntlet_summary,
+                    "snapshot_hashes": {
+                        "vault_seals_sha256": vault_seals_sha256,
+                        "latest_snapshot_bundle_sha256": latest_snap_bundle_sha,
+                        "latest_snapshot_artifact_sha256": (
+                            latest_snap["artifact_sha256"] if latest_snap is not None else None
+                        ),
+                        "ledger_head_entry_hash": ledger_head_hash,
+                    },
                 },
             )
             return
@@ -744,6 +1076,8 @@ class _WorkbenchRequestHandler(BaseHTTPRequestHandler):
         )
 
     def do_POST(self) -> None:  # noqa: N802
+        if not self._enforce_loopback_origin():
+            return
         parsed = urlparse(self.path)
         route = parsed.path
 
@@ -961,8 +1295,9 @@ def create_workbench_server(
         raise TypeError(
             f"vault must be InstitutionalVault, got {type(vault).__name__}"
         )
+    validated_host = _validate_loopback_host(host)
     return _WorkbenchHTTPServer(
-        (host, int(port)),
+        (validated_host, int(port)),
         _WorkbenchRequestHandler,
         vault=vault,
     )
@@ -975,9 +1310,10 @@ def run_workbench_server(
     port: int = 8765,
 ) -> None:
     """Open ``InstitutionalVault`` at ``db_path`` and serve the workbench until interrupted."""
+    validated_host = _validate_loopback_host(host)
     with InstitutionalVault(db_path) as vault:
         _ensure_candidates_present(vault)
-        server = create_workbench_server(vault=vault, host=host, port=port)
+        server = create_workbench_server(vault=vault, host=validated_host, port=port)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 import hashlib
 from pathlib import Path
+from typing import Any
 
 from perennial.ingest.sources import (
     DEFAULT_SECTORS,
@@ -24,6 +25,8 @@ __all__ = [
     "DEFAULT_SECTORS",
     "LiveSignalIngestor",
     "NicheSignalSynthesizer",
+    "build_redacted_scout_bundle",
+    "build_redacted_scout_packets",
     "load_snapshot_observations",
     "run_ingestion_pipeline",
 ]
@@ -110,3 +113,63 @@ def run_ingestion_pipeline(
         )
 
     return report
+
+
+def build_redacted_scout_packets(
+    report: IngestionBatchReport,
+    *,
+    include_conditional: bool = False,
+) -> list[dict[str, Any]]:
+    """Build anti-anchoring scout field packets with scores, sub-weights, and probabilities stripped."""
+    allowed_statuses = (
+        {VerdictStatus.APPROVED, VerdictStatus.CONDITIONAL}
+        if include_conditional
+        else {VerdictStatus.APPROVED}
+    )
+    candidates_by_id = {c.niche_id: c for c in report.candidates_synthesized}
+    packets: list[dict[str, Any]] = []
+
+    for scorecard in report.ranked_scorecards:
+        if scorecard.status not in allowed_statuses:
+            continue
+        candidate = candidates_by_id.get(scorecard.niche_id)
+        packets.append(
+            {
+                "niche_id": scorecard.niche_id,
+                "name": scorecard.name,
+                "sector": candidate.sector if candidate is not None else "",
+                "summary": candidate.summary if candidate is not None else "",
+                "status": scorecard.status.value,
+                "recommended_stage": scorecard.recommended_stage.value,
+                "signal_sources": (
+                    list(candidate.signal_sources) if candidate is not None else []
+                ),
+                "key_bottlenecks": (
+                    list(candidate.key_bottlenecks) if candidate is not None else []
+                ),
+                "human_field_scout_agenda": list(scorecard.human_field_scout_agenda),
+            }
+        )
+    return packets
+
+
+def build_redacted_scout_bundle(
+    report: IngestionBatchReport,
+    *,
+    include_conditional: bool = False,
+) -> dict[str, Any]:
+    """Build a complete redacted scout-packet bundle for anti-anchoring Week 1/2 field export."""
+    packets = build_redacted_scout_packets(
+        report,
+        include_conditional=include_conditional,
+    )
+    return {
+        "batch_id": report.batch_id,
+        "mode": report.mode,
+        "observations_collected": report.observations_collected,
+        "source_counts": dict(report.source_counts),
+        "errors": list(report.errors),
+        "redacted": True,
+        "packet_count": len(packets),
+        "scout_packets": packets,
+    }

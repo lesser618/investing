@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "perennial-institution"
-version = "1.0.0"
+version = "2.1.0"
 description = "The Perennial Institution: Dogma-governed investment frameworks, niche cultivation engines, and mutualistic human-agent bots."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -17,5 +17,12 @@ dependencies = []
 [project.scripts]
 perennial = "perennial.cli:main"
 
+[tool.setuptools]
+include-package-data = true
+
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+perennial = ["data/*.json"]
+"perennial.data" = ["*.json"]

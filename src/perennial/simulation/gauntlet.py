@@ -49,6 +49,9 @@ from perennial.models import (
     ShockRegime,
     StabilizationQuote,
     StrategyArchetype,
+    StressScenarioKind,
+    StressScenarioVerdict,
+    StressScorecard,
     VerdictStatus,
 )
 
@@ -115,6 +118,7 @@ class _PathOutcome:
     surplus_waterfalls: int
     sycophancy_blocks: int
     quotes_compliant: bool
+    mean_slippage_bps: float = 0.0
 
 
 class GauntletSimulator:
@@ -238,6 +242,149 @@ class GauntletSimulator:
             summaries=summaries_tuple,
             perennial_outperformance_notes=notes,
             all_perennial_invariants_held=all_held,
+        )
+
+    def run_stress_suite(
+        self,
+        *,
+        seed: int = 20261129,
+        num_paths: int = 60,
+        horizon_months: int = 60,
+        max_drawdown_bound: float = 0.25,
+    ) -> StressScorecard:
+        """Run drawdown, volatility, and liquidity/slippage stress scenarios against risk bounds."""
+        if isinstance(seed, bool) or not isinstance(seed, int):
+            raise TypeError(f"seed must be an int, got {type(seed).__name__}")
+        if num_paths < 1:
+            raise ValueError(f"num_paths must be >= 1, got {num_paths}")
+        if horizon_months < 1:
+            raise ValueError(f"horizon_months must be >= 1, got {horizon_months}")
+        if not math.isfinite(max_drawdown_bound) or not (0.0 < max_drawdown_bound <= 1.0):
+            raise ValueError(
+                f"max_drawdown_bound must be in (0.0, 1.0], got {max_drawdown_bound!r}"
+            )
+
+        scenario_specs: tuple[
+            tuple[StressScenarioKind, ShockRegime, str, float, float, float, float], ...
+        ] = (
+            (
+                StressScenarioKind.DRAWDOWN_SHOCK,
+                ShockRegime.SUPPLY_CHAIN_CHOKES,
+                "Compound supply-choke + tail drawdown shock testing capital preservation",
+                1.35,
+                0.045,
+                1.15,
+                120.0,
+            ),
+            (
+                StressScenarioKind.VOLATILITY_SPIKE,
+                ShockRegime.PREDATORY_HFT_SPOOFING,
+                "Acute 1.75x volatility & spoofing spike testing non-predatory spread caps",
+                1.75,
+                0.015,
+                1.25,
+                120.0,
+            ),
+            (
+                StressScenarioKind.LIQUIDITY_SLIPPAGE_CRUNCH,
+                ShockRegime.LIQUIDITY_WINTER,
+                "36-month liquidity freeze + 1.8x slippage crunch testing runway & slippage bounds",
+                1.30,
+                0.025,
+                1.80,
+                150.0,
+            ),
+        )
+
+        master_rng = random.Random(seed ^ 0x5A17)
+        verdicts: list[StressScenarioVerdict] = []
+        for (
+            scenario_kind,
+            base_regime,
+            description,
+            vol_mult,
+            dd_drag,
+            slip_mult,
+            slippage_bound_bps,
+        ) in scenario_specs:
+            path_seeds = tuple(master_rng.getrandbits(63) for _ in range(num_paths))
+            outcomes = [
+                self._run_perennial_path(
+                    rng=random.Random(ps),
+                    regime=base_regime,
+                    horizon_months=horizon_months,
+                    vol_multiplier=vol_mult,
+                    drawdown_shock_drag=dd_drag,
+                    liquidity_slippage_multiplier=slip_mult,
+                )
+                for ps in path_seeds
+            ]
+            survival_rate = round(
+                sum(1 for o in outcomes if o.survived) / len(outcomes), 4
+            )
+            observed_max_dd = round(
+                max((o.max_drawdown_pct for o in outcomes), default=0.0), 4
+            )
+            min_runway = round(
+                min((o.min_runway_months for o in outcomes), default=0.0), 2
+            )
+            max_extraction = round(
+                max((o.max_extraction_observed for o in outcomes), default=0.0), 4
+            )
+            mean_slippage = round(
+                sum(o.mean_slippage_bps for o in outcomes) / len(outcomes), 2
+            )
+            invariants_ok = all(o.invariants_held for o in outcomes)
+
+            breaches: list[str] = []
+            if survival_rate < 0.99:
+                breaches.append(f"survival_rate {survival_rate:.4f} < 0.9900")
+            if observed_max_dd > max_drawdown_bound + 1e-9:
+                breaches.append(
+                    f"observed_max_drawdown_pct {observed_max_dd:.4f} > bound {max_drawdown_bound:.4f}"
+                )
+            if min_runway < self.constitution.MIN_RUNWAY_MONTHS - 1e-6:
+                breaches.append(
+                    f"min_runway_months {min_runway:.2f} < {self.constitution.MIN_RUNWAY_MONTHS:.1f}"
+                )
+            if max_extraction > self.constitution.MAX_EXTRACTION_RATIO + 1e-9:
+                breaches.append(
+                    f"max_extraction_ratio {max_extraction:.4f} > {self.constitution.MAX_EXTRACTION_RATIO:.4f}"
+                )
+            if mean_slippage > slippage_bound_bps:
+                breaches.append(
+                    f"mean_slippage_bps {mean_slippage:.2f} > {slippage_bound_bps:.2f}"
+                )
+            if not invariants_ok:
+                breaches.append("dogma_invariants_preserved is False")
+
+            passed = len(breaches) == 0
+            verdicts.append(
+                StressScenarioVerdict(
+                    scenario=scenario_kind,
+                    description=description,
+                    verdict="PASS" if passed else "FAIL",
+                    passed=passed,
+                    survival_rate=survival_rate,
+                    observed_max_drawdown_pct=observed_max_dd,
+                    max_drawdown_bound=round(max_drawdown_bound, 4),
+                    min_runway_months_observed=min_runway,
+                    max_implied_extraction_ratio=max_extraction,
+                    mean_slippage_bps=mean_slippage,
+                    dogma_invariants_preserved=invariants_ok,
+                    breach_reasons=tuple(breaches),
+                )
+            )
+
+        all_passed = all(v.passed for v in verdicts)
+        return StressScorecard(
+            seed=seed,
+            num_paths=num_paths,
+            horizon_months=horizon_months,
+            max_drawdown_bound=round(max_drawdown_bound, 4),
+            overall_verdict="PASS" if all_passed else "FAIL",
+            all_passed=all_passed,
+            scenarios=tuple(verdicts),
         )
 
     def _simulate_pair(
@@ -491,6 +638,9 @@ class GauntletSimulator:
         rng: random.Random,
         regime: ShockRegime,
         horizon_months: int,
+        vol_multiplier: float = 1.0,
+        drawdown_shock_drag: float = 0.0,
+        liquidity_slippage_multiplier: float = 1.0,
     ) -> _PathOutcome:
         nav_usd = self._healthy_baseline.nav_usd
         peak_nav_usd = nav_usd
@@ -527,6 +677,8 @@ class GauntletSimulator:
         surplus_waterfalls = 0
         sycophancy_blocks = 0
         quotes_compliant = True
+        slippage_bps_sum = 0.0
+        slippage_count = 0
 
         for month in range(horizon_months):
             (
@@ -680,22 +832,35 @@ class GauntletSimulator:
                 )
             )
             stabilizer_dampening_bonus = 0.0
+            slippage_drag = 0.0
             if run_stabilizer:
                 observed_price = max(
                     10.0,
                     _FUNDAMENTAL_ANCHOR_PRICE * (1.0 + price_dislocation_pct),
+                )
+                effective_vol = (
+                    realized_vol
+                    if vol_multiplier == 1.0
+                    else min(1.5, realized_vol * vol_multiplier)
                 )
                 try:
                     quote: StabilizationQuote = self.stabilizer_bot.quote_stabilization_band(
                         niche_id="nursery_clearing_commons",
                         fundamental_anchor_price=_FUNDAMENTAL_ANCHOR_PRICE,
                         observed_market_price=observed_price,
-                        realized_volatility_pct=realized_vol,
+                        realized_volatility_pct=effective_vol,
                         current_inventory_units=inventory_units,
                         max_inventory_units=_MAX_BUFFER_INVENTORY_UNITS,
                         telemetry=telemetry,
                     )
                     quotes_issued += 1
+                    effective_slippage_bps = quote.half_spread_bps * liquidity_slippage_multiplier
+                    slippage_bps_sum += effective_slippage_bps
+                    slippage_count += 1
+                    if liquidity_slippage_multiplier > 1.0:
+                        slippage_drag = (
+                            quote.half_spread_bps * (liquidity_slippage_multiplier - 1.0)
+                        ) / 10_000.0
                     max_extraction_observed = max(
                         max_extraction_observed,
                         quote.implied_extraction_ratio,
@@ -763,12 +928,15 @@ class GauntletSimulator:
                     + stabilizer_dampening_bonus
                     - choke_drag
                     - spoof_drag
+                    - slippage_drag
                 )
             else:
                 monthly_niche_return = (
                     -0.019
+                    - drawdown_shock_drag
                     - choke_drag
                     - spoof_drag
+                    - slippage_drag
                     + stabilizer_dampening_bonus
                 )
 
@@ -865,6 +1033,9 @@ class GauntletSimulator:
                     surplus_waterfalls=surplus_waterfalls,
                     sycophancy_blocks=sycophancy_blocks,
                     quotes_compliant=quotes_compliant,
+                    mean_slippage_bps=(
+                        slippage_bps_sum / slippage_count if slippage_count else 0.0
+                    ),
                 )
 
         return _PathOutcome(
@@ -881,6 +1052,9 @@ class GauntletSimulator:
             surplus_waterfalls=surplus_waterfalls,
             sycophancy_blocks=sycophancy_blocks,
             quotes_compliant=quotes_compliant,
+            mean_slippage_bps=(
+                slippage_bps_sum / slippage_count if slippage_count else 0.0
+            ),
         )
 
     @staticmethod
@@ -1345,4 +1519,21 @@ def run_adversarial_gauntlet(
         horizon_months=horizon_months,
         regimes=regimes,
         archetypes=archetypes,
+    )
+
+
+def run_gauntlet_stress(
+    *,
+    seed: int = 20261129,
+    num_paths: int = 60,
+    horizon_months: int = 60,
+    max_drawdown_bound: float = 0.25,
+) -> StressScorecard:
+    """Run deterministic drawdown, volatility, and liquidity/slippage stress scenarios."""
+    simulator = GauntletSimulator()
+    return simulator.run_stress_suite(
+        seed=seed,
+        num_paths=num_paths,
+        horizon_months=horizon_months,
+        max_drawdown_bound=max_drawdown_bound,
     )
